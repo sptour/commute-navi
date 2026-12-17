@@ -254,11 +254,15 @@ $("outBtn").onclick = async () => { if (dirty && !confirm("저장하지 않은 �
 // ===== 직원 관리 =====
 const smsg = (t, err) => { $("smsg").textContent = t; $("smsg").style.color = err ? "#b91c1c" : "#15803d"; };
 async function renderStaff() {
+  const ss = await FB.listSessions().catch(() => ({}));
+  const last = uid => { const x = ss[uid]; if (!x) return "-"; const d = x.at?.toDate ? x.at.toDate() : new Date(x.authTime * 1000);
+    return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} · ${esc(x.device || "")}`; };
   const us = (await FB.listUsers()).sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
-  $("stbl").innerHTML = `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>이름</th><th>아이디</th><th>구분</th><th>상태</th><th></th></tr>` +
+  $("stbl").innerHTML = `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>이름</th><th>아이디</th><th>구분</th><th>상태</th><th>마지막 로그인</th><th></th></tr>` +
     us.map(u => `<tr style="border-bottom:1px solid #eee;${u.active ? "" : "color:#999"}" data-uid="${u.uid}">
       <td style="padding:6px 0">${esc(u.name)}</td><td>${esc(u.loginId)}</td><td>${u.role === "admin" ? "관리자" : "기사"}</td>
       <td>${u.active ? "사용" : "<b style='color:#b91c1c'>차단</b>"}</td>
+      <td style="font-size:13px;color:#64748b">${last(u.uid)}</td>
       <td style="text-align:right;white-space:nowrap">
         ${u.uid === ME.uid ? "(나)" : `<button data-a="${u.active ? "block" : "unblock"}">${u.active ? "차단" : "차단 해제"}</button>
         <button data-a="pin">비번 변경</button><button data-a="rm" class="dan">삭제</button>`}</td></tr>`).join("");

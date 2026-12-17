@@ -18,9 +18,13 @@ service cloud.firestore {
       allow read: if true;
       allow write: if admin() || firstSetup();
     }
-    // 노선: 사용 중인 직원만 보기, 관리자만 수정
+    // 지금 사용 기기: 마지막으로 로그인한 기기의 로그인 시각과 같아야 함 (아이디 하나에 기기 하나)
+    function mySession() {
+      return get(/databases/$(db)/documents/sessions/$(request.auth.uid)).data.authTime == request.auth.token.auth_time;
+    }
+    // 노선: 사용 중인 직원만 보기(기사는 마지막 로그인 기기에서만), 관리자만 수정
     match /routes/{id} {
-      allow read: if active();
+      allow read: if admin() || (active() && mySession());
       allow write: if admin();
     }
     // 직원 정보: 본인과 관리자만 보기, 관리자만 수정
@@ -28,6 +32,16 @@ service cloud.firestore {
       allow read: if (request.auth != null && request.auth.uid == uid) || admin();
       allow create: if admin() || (firstSetup() && request.auth.uid == uid);
       allow update, delete: if admin();
+    }
+    // 로그인 기기 기록: 본인만 쓰기, 더 최근 로그인으로만 바꿀 수 있음. 본인과 관리자만 보기
+    match /sessions/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || admin();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.authTime == request.auth.token.auth_time;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.authTime == request.auth.token.auth_time
+        && request.resource.data.authTime >= resource.data.authTime;
+      allow delete: if admin();
     }
     match /meta/setup {
       allow read: if true;

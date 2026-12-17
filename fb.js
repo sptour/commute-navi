@@ -2,7 +2,7 @@
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword,
          browserLocalPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, writeBatch, serverTimestamp }
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, writeBatch, serverTimestamp, onSnapshot }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const firebaseConfig = {
@@ -32,9 +32,52 @@ export async function login(loginId, pin) {
   if (!lg.exists()) throw new Error("없는 아이디입니다.");
   try { await signInWithEmailAndPassword(auth, lg.data().email, pw(pin)); }
   catch (e) { throw new Error(/too-many/.test(e.code) ? "여러 번 틀려서 잠시 막혔습니다. 몇 분 뒤 다시 해 주세요." : "비밀번호가 맞지 않습니다."); }
-  return await myProfile();
+  const p = await myProfile();
+  await claimSession(true).catch(() => {}); // 규칙 붙여넣기 전에도 로그인은 되게
+  return p;
 }
-export const logout = () => signOut(auth);
+export const logout = () => { stopWatch(); return signOut(auth); };
+
+// ===== 아이디 하나에 기기 하나 =====
+// 로그인한 시각(auth_time)을 sessions/{uid}에 적어 둠. 다른 기기에서 로그인하면 값이 바뀌고,
+// 예전 기기는 값이 달라진 걸 보고 바로 로그아웃. 노선 읽기도 보안 규칙에서 같은 값일 때만 허용.
+function deviceName() {
+  const ua = navigator.userAgent;
+  if (window.NaviApp) return "안드로이드 앱";
+  if (/iPhone|iPad|iPod/.test(ua)) return "아이폰";
+  if (/Android/.test(ua)) return "안드로이드 웹";
+  return "PC";
+}
+async function myAuthTime() {
+  const r = await auth.currentUser.getIdTokenResult();
+  return Number(r.claims.auth_time);
+}
+/** 이 기기를 사용 기기로 등록. force=false면 기록이 없을 때만 (예전에 로그인해 둔 폰) */
+export async function claimSession(force) {
+  const u = auth.currentUser; if (!u) return;
+  const ref = doc(db, "sessions", u.uid);
+  if (!force && (await getDoc(ref)).exists()) return;
+  await setDoc(ref, { authTime: await myAuthTime(), device: deviceName(), at: serverTimestamp() });
+}
+let unwatch = null;
+function stopWatch() { if (unwatch) { unwatch(); unwatch = null; } }
+/** 다른 기기에서 같은 아이디로 로그인하면 onKicked 호출 (관리자는 제외) */
+export async function watchSession(profile, onKicked) {
+  stopWatch();
+  const u = auth.currentUser; if (!u || profile.role === "admin") return;
+  await claimSession(false);
+  const mine = await myAuthTime();
+  unwatch = onSnapshot(doc(db, "sessions", u.uid), async s => {
+    if (s.exists() && s.data().authTime > mine) {
+      stopWatch(); await signOut(auth);
+      onKicked("다른 폰에서 같은 아이디로 로그인해서 이 폰은 로그아웃되었습니다.");
+    }
+  }, () => {});
+}
+export async function listSessions() {
+  const snap = await getDocs(collection(db, "sessions"));
+  const m = {}; snap.docs.forEach(d => m[d.id] = d.data()); return m;
+}
 
 /** 내 직원 정보. 차단됐거나 없으면 로그아웃하고 throw */
 export async function myProfile() {
