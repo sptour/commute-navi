@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>통근버스 노선 안내</title>
+<style>
+  /* 상단은 로고 색(빨강+노랑), 본문은 파란 포인트 + 밝은 회색 바탕 + 흰 카드 */
+  :root { --navy:#C31F3A; --gold:#FACC15; --bg:#f1f5f9; --card:#fff; --line:#e2e8f0; --fg:#0f172a; --mute:#64748b; --acc:#2563eb; --accbg:#eff6ff; --accline:#bfdbfe;
+          --ok:#059669; --okbg:#d1fae5; --warn:#dc2626; --warnbg:#fee2e2; --yel:#b45309; --yelbg:#fef3c7; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family:"Pretendard", -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  .brand { background:var(--navy); color:#fff; display:flex; align-items:center; gap:10px; padding:12px 16px 4px; font-weight:800; font-size:18px; }
+  .brand .logo-ko { height:28px; display:block; }
+  .brand .logo { background:#fff; box-shadow:0 0 0 2px var(--gold); border-radius:10px; padding:7px 10px; display:flex; align-items:center; }
+  .brand .logo img { height:18px; display:block; }
+  .brand i { font-style:normal; width:36px; height:36px; border-radius:10px; background:var(--acc); display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .brand small { font-size:12px; font-weight:800; color:#713f12; border:1px solid var(--gold); background:var(--gold); border-radius:999px; padding:2px 8px; }
+  header { position:sticky; top:0; z-index:5; background:var(--navy); color:#fff; padding:10px 16px 14px; box-shadow:0 2px 8px rgba(120,10,30,.3); border-bottom:3px solid var(--gold); }
+  .route-name { font-size:15px; color:#fde2e6; display:flex; gap:10px; align-items:center; }
+  .route-name a { color:#fff; text-decoration:none; font-size:22px; }
+  .dep { display:flex; align-items:center; gap:10px; margin-top:2px; }
+  .dep-time { white-space:nowrap; font-size:38px; font-weight:800; color:#fff; letter-spacing:-1px; }
+  .dep-left { white-space:nowrap; font-size:17px; font-weight:800; color:#fde68a; }
+  .dep-left.late { color:#fff; text-decoration:underline; }
+  main { padding:14px 12px 40px; }
+  .seg { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; opacity:.6; }
+  .seg.current { opacity:1; border:2px solid var(--acc); background:var(--accbg); }
+  .seg.done { opacity:.45; }
+  .seg h2 { margin:0 0 8px; font-size:19px; display:flex; justify-content:space-between; align-items:center; }
+  .seg.current h2 { color:var(--acc); }
+  .seg h2 small { color:var(--mute); font-weight:500; font-size:14px; }
+  ol { margin:0 0 12px; padding-left:22px; }
+  li { padding:5px 0; font-size:18px; border-bottom:1px solid var(--line); }
+  li:last-child { border-bottom:0; }
+  li .t { color:var(--acc); font-weight:700; font-size:15px; margin-right:6px; }
+  li.end { font-weight:800; }
+  button { width:100%; border:0; border-radius:12px; padding:16px; font-size:19px; font-weight:800; cursor:pointer; }
+  .go { background:var(--acc); color:#fff; box-shadow:0 2px 6px rgba(37,99,235,.35); }
+  .next { background:#fff; color:var(--fg); border:1px solid var(--line); margin-top:8px; font-size:16px; padding:12px; }
+  .small { white-space:nowrap; flex:none; width:auto; margin-left:auto; padding:8px 12px; font-size:14px; background:rgba(255,255,255,.15); color:#fff; border:1px solid rgba(255,255,255,.4); }
+  .note { color:var(--mute); font-size:13px; line-height:1.5; padding:0 16px 30px; }
+  .badge { display:inline-block; background:var(--okbg); color:var(--ok); border-radius:999px; padding:2px 8px; font-size:12px; font-weight:800; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .grid .route-card { margin-bottom:0; }
+  .login { max-width:420px; margin:20px auto; background:#fff; border:1px solid var(--line); border-radius:16px; padding:8px 18px 22px; }
+  .login label { display:block; font-size:17px; font-weight:700; margin:16px 0 6px; color:var(--fg); }
+  .login input { width:100%; font-size:24px; padding:14px; border-radius:12px; border:2px solid var(--line); background:#fff; color:var(--fg); }
+  .login input:focus { border-color:var(--acc); outline:none; }
+  .login .err { color:var(--warn); font-size:16px; min-height:24px; margin:12px 0; }
+  .route-card { display:block; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 16px; margin-bottom:10px; color:var(--fg); text-decoration:none; box-shadow:0 1px 2px rgba(15,23,42,.05); }
+  .route-card:active { border-color:var(--acc); background:var(--accbg); }
+  .route-card b { font-size:18px; display:block; margin-top:4px; word-break:keep-all; line-height:1.3; }
+  .route-card span { color:var(--mute); font-size:15px; }
+  .route-card .tm { color:var(--acc); font-weight:800; font-size:24px; }
+  .notice { background:var(--yelbg); border:1px solid #fcd34d; border-left:6px solid #f59e0b; border-radius:12px; padding:12px 14px; margin-bottom:12px; font-size:18px; font-weight:800; line-height:1.55; white-space:pre-wrap; word-break:keep-all; color:#92400e; }
+  .notice b { color:#b45309; display:block; margin-bottom:4px; font-size:15px; }
+  #diag { display:none; background:var(--warnbg); color:var(--warn); padding:10px 14px; font-size:14px; line-height:1.5; font-weight:700; }
+  #pop { position:fixed; inset:0; background:rgba(15,23,42,.6); display:none; align-items:center; justify-content:center; z-index:20; padding:20px; }
+  #pop .box { background:#fff; border-top:6px solid var(--gold); border-radius:18px; padding:22px 18px; width:100%; max-width:420px; text-align:center; box-shadow:0 10px 30px rgba(0,0,0,.3); }
+  #pop h3 { margin:0 0 6px; font-size:26px; color:var(--acc); }
+  #pop p { margin:0 0 18px; font-size:18px; line-height:1.5; }
+  #toast { position:fixed; left:12px; right:12px; bottom:20px; background:var(--ok); color:#fff; font-weight:800; padding:14px; border-radius:12px; text-align:center; display:none; z-index:9; }
+</style>
+</head>
+<body>
+<div class="brand"><img class="logo-ko" src="logo-ko.png" alt="신평관광">통근버스 <small>기사용</small></div>
+<header id="hdr"></header>
+<div id="diag"></div>
+<main id="main"></main>
+<div class="note" id="note"></div>
+<div id="toast"></div>
+<div id="pop"><div class="box"><h3 id="popT"></h3><p id="popB"></p>
+  <button class="go" id="popGo">▶ 다음 구간 안내 시작</button>
+  <button class="next" id="popNo">닫기</button></div></div>
+<script src="config.js"></script>
+<script type="module">
+import { login, logout, myProfile, whenAuthReady, loadRoutes } from "./fb.js";
+let ROUTES = [], ROUTE = null, segs = [], cur = 0, stateKey = "";
+const $ = id => document.getElementById(id);
+window.onerror = (m, src, line) => diag("오류: " + m + " (" + (src||"").split("/").pop() + ":" + line + ")");
+function diag(msg) { $("diag").style.display = "block"; $("diag").textContent = msg; }
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; setTimeout(() => t.style.display = "none", 4000); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" })[c]); }
+
+// ===== 구간 나누기: 시작점 + 경유지 MAX_VIA개 + 끝점. 끝점이 다음 구간의 시작점 =====
+function splitSegments(stops, maxVia) {
+  const out = []; let i = 0;
+  while (i < stops.length - 1) { const e = Math.min(i + maxVia + 1, stops.length - 1); out.push(stops.slice(i, e + 1)); i = e; }
+  return out;
+}
+
+// ===== 첫 화면: 노선 목록 =====
+function renderList() {
+  ROUTE = null;
+  $("hdr").innerHTML = `<div class="dep"><span class="dep-time" style="font-size:26px">노선 선택</span>
+    ${ME && ME.role === "admin" ? `<a href="admin.html" class="small" style="text-decoration:none;border-radius:12px">관리</a>` : ""}
+    <button class="small" id="logoutBtn" style="${ME && ME.role === "admin" ? "margin-left:6px" : ""}">로그아웃</button></div>
+    <div class="route-name">${esc(ME ? ME.name : "")}님</div>`;
+  $("logoutBtn").onclick = async () => { if (confirm("로그아웃할까요?")) { await logout(); location.hash = ""; showLogin(); } };
+  const sorted = [...ROUTES].sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.departure.localeCompare(b.departure));
+  $("main").innerHTML = sorted.length ? `<div class="grid">${sorted.map(r => `<a class="route-card" href="#${encodeURIComponent(r.id)}">
+      <span class="tm">${esc(r.departure)}</span><b>${esc(r.name)}</b></a>`).join("")}</div>`
+    : "<p>등록된 노선이 없습니다. 노선 관리에서 추가하세요.</p>";
+  $("note").textContent = "";
+}
+
+// ===== 노선 화면 =====
+function openRoute(id) {
+  ROUTE = ROUTES.find(r => r.id === id);
+  if (!ROUTE) { location.hash = ""; return; }
+  segs = splitSegments(ROUTE.stops, APP.MAX_VIA);
+  stateKey = "seg:" + ROUTE.id + ":" + new Date().toLocaleDateString("ko-KR"); // 날짜가 바뀌면 1구간부터
+  cur = Math.min(Number(localStorage.getItem(stateKey) || 0), segs.length - 1);
+  $("hdr").innerHTML = `<div class="route-name"><a href="#">←</a><span>${esc(ROUTE.name)}</span><button class="small" id="reset">처음부터</button></div>
+    <div class="dep"><span class="dep-time">출발 ${esc(ROUTE.departure)}</span><span class="dep-left" id="depLeft"></span></div>`;
+  $("reset").onclick = () => { if (confirm("1구간부터 다시 시작할까요?")) setCur(0); };
+  $("note").innerHTML = `노선을 경유지 최대 ${APP.MAX_VIA}개씩 구간으로 나눴습니다.
+    구간 도착 후 이 화면으로 돌아오면, 끝 정류장 근처(${APP.ARRIVE_RADIUS_M}m)일 때 자동으로 다음 구간으로 넘어갑니다.
+    다른 구간을 누르면 그 구간으로 바로 갈 수 있습니다. 속도카메라·음성안내는 카카오맵/카카오내비 길안내가 해 줍니다.`;
+  render(); tick();
+  if (window.kakao && kakao.maps && kakao.maps.services) geocodeStops(ROUTE.stops, render);
+  checkArrival();
+}
+function setCur(n) { cur = n; localStorage.setItem(stateKey, cur); render(); scrollTo(0, 0); }
+
+function render() {
+  if (!ROUTE) return;
+  const box = $("main"); box.innerHTML = "";
+  if (ROUTE.notice && ROUTE.notice.trim()) {
+    const nt = document.createElement("div"); nt.className = "notice";
+    nt.innerHTML = "<b>📢 공지사항</b>" + esc(ROUTE.notice.trim()); box.appendChild(nt);
+  }
+  segs.forEach((seg, n) => {
+    const el = document.createElement("section");
+    el.className = "seg" + (n === cur ? " current" : n < cur ? " done" : "");
+    el.innerHTML = `<h2><span>${n+1}구간 ${n < cur ? '<span class="badge">완료</span>' : ''}</span><small>${segs.length}구간 중</small></h2>
+      <ol>${seg.map((s,k) => `<li class="${k===seg.length-1?'end':''}">${s.time?`<span class="t">${esc(s.time)}</span>`:''}${esc(s.name)}${s.notFound?' <span style="color:var(--warn)">(위치 못 찾음)</span>':''}</li>`).join("")}</ol>`;
+    if (n === cur) {
+      const go = document.createElement("button"); go.className = "go"; go.textContent = "▶ 내비 안내 시작";
+      go.onclick = () => launch(seg); el.appendChild(go);
+      if (IN_APP) { const sp = document.createElement("button"); sp.className = "next"; sp.textContent = "■ 운행 종료";
+        sp.onclick = () => { if (confirm("운행을 종료할까요?")) NaviApp.stopTrip(); }; el.appendChild(sp); }
+      if (n < segs.length - 1) {
+        const nx = document.createElement("button"); nx.className = "next"; nx.textContent = "이 구간 도착 → 다음 구간";
+        nx.onclick = () => setCur(cur + 1); el.appendChild(nx);
+      }
+    } else { el.style.cursor = "pointer"; el.onclick = () => setCur(n); }
+    box.appendChild(el);
+  });
+}
+
+const IN_APP = !!(window.NaviApp && NaviApp.isApp && NaviApp.isApp());
+// 앱으로 돌아오면 앱이 진행한 구간을 화면에 반영
+window.onAppResume = () => {
+  if (!IN_APP || !ROUTE) return;
+  const st = JSON.parse(NaviApp.status());
+  if (st.running && st.routeId === ROUTE.id && st.seg !== cur) setCur(st.seg);
+};
+
+function launch(seg) {
+  const missing = seg.filter(s => !s.lat);
+  if (missing.length) { alert("좌표가 없는 정류장이 있습니다:\n" + missing.map(s => s.name).join("\n") + "\n\n노선 관리에서 위치를 지정해 주세요."); return; }
+  if (IN_APP) {
+    // 앱: 위치를 따라가며 내비 위에 다음 정류장 표시, 구간 끝나면 다음 구간 자동 실행
+    if (!NaviApp.canOverlay() && confirm("내비 위에 다음 정류장을 띄우려면 '다른 앱 위에 표시' 권한이 필요합니다.\n설정 화면으로 갈까요?")) { NaviApp.openOverlaySettings(); return; }
+    const all = ROUTE.stops.filter(s => s.lat);
+    if (all.length !== ROUTE.stops.length) { alert("위치가 없는 정류장이 있어 자동 안내를 시작할 수 없습니다. 노선 관리에서 위치를 지정해 주세요."); return; }
+    NaviApp.startTrip(JSON.stringify({ id: ROUTE.id, name: ROUTE.name, departure: ROUTE.departure, maxVia: APP.MAX_VIA,
+      stops: ROUTE.stops.map(s => ({ name: s.name, time: s.time || "", lat: s.lat, lng: s.lng })) }), cur);
+    return;
+  }
+  const dest = seg[seg.length - 1], vias = seg.slice(1, -1);
+  if (APP.NAV_APP === "kakaomap") {
+    // 카카오맵 앱 길찾기: sp 출발, vp~vp5 경유, ep 도착 (위도,경도)
+    const ll = s => s.lat + "," + s.lng;
+    let q = "sp=" + ll(seg[0]);
+    vias.forEach((v, k) => { q += "&vp" + (k ? k + 1 : "") + "=" + ll(v); });
+    if (vias[0]) q += "&vn=" + encodeURIComponent(vias[0].name);
+    q += "&ep=" + ll(dest) + "&by=CAR";
+    location.href = "kakaomap://route?" + q;
+    return;
+  }
+  if (!window.Kakao || !Kakao.Navi) { alert("카카오 SDK가 아직 준비되지 않았습니다. 잠시 후 다시 눌러 주세요."); return; }
+  Kakao.Navi.start({ name: dest.name, x: dest.lng, y: dest.lat, coordType: "wgs84",
+    vehicleType: 3, // 대형 승합(버스)
+    viaPoints: vias.map(v => ({ name: v.name, x: v.lng, y: v.lat })) });
+}
+
+// 내비에서 돌아왔을 때 현재 구간 끝 정류장 근처면 다음 구간으로 자동 전환
+function checkArrival() {
+  if (IN_APP) return; // 앱은 운행 서비스가 처리
+  if (!ROUTE || cur >= segs.length - 1 || !navigator.geolocation) return;
+  const end = segs[cur][segs[cur].length - 1];
+  if (!end.lat) return;
+  navigator.geolocation.getCurrentPosition(p => {
+    const d = distM({ lat: p.coords.latitude, lng: p.coords.longitude }, end);
+    if (d <= APP.ARRIVE_RADIUS_M && $("pop").style.display !== "flex") {
+      const done = cur + 1; setCur(cur + 1);
+      const seg = segs[cur], first = seg[1] || seg[seg.length - 1];
+      $("popT").textContent = `${done}구간 도착!`;
+      $("popB").innerHTML = `${done + 1}구간 첫 정류장<br><b>${esc(first.name)}</b>${first.time ? ` · 출발 ${esc(first.time)}` : ""}`;
+      $("pop").style.display = "flex";
+      if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+    }
+  }, () => {}, { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 });
+}
+$("popGo").onclick = () => { $("pop").style.display = "none"; launch(segs[cur]); };
+$("popNo").onclick = () => { $("pop").style.display = "none"; };
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkArrival(); });
+setInterval(() => { if (!document.hidden) checkArrival(); }, 30000);
+
+function tick() {
+  const el = $("depLeft"); if (!ROUTE || !el) return;
+  const [h, m] = ROUTE.departure.split(":").map(Number);
+  const dep = new Date(); dep.setHours(h, m, 0, 0);
+  const diff = Math.round((dep - new Date()) / 60000);
+  // 출발 60분 전 ~ 출발 10분 후에만 표시
+  el.textContent = diff > 60 || diff < -10 ? "" : diff > 0 ? `${diff}분 남음` : diff === 0 ? "지금 출발" : `${-diff}분 경과`;
+  el.className = "dep-left" + (diff < 0 ? " late" : "");
+}
+setInterval(tick, 15000);
+
+function route() { if (!ME) return; const id = decodeURIComponent(location.hash.slice(1)); id ? openRoute(id) : renderList(); }
+window.addEventListener("hashchange", route);
+
+let ME = null;
+function showLogin(err) {
+  ROUTE = null;
+  $("hdr").innerHTML = `<div class="dep"><span class="dep-time" style="font-size:26px">로그인</span></div>`;
+  $("note").textContent = "";
+  $("main").innerHTML = `<form class="login" id="lf">
+    <label>아이디</label><input id="lid" autocomplete="username" autocapitalize="off" value="${esc(localStorage.getItem("lastId") || "")}">
+    <label>비밀번호 (숫자)</label><input id="lpw" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password">
+    <div class="err" id="lerr">${esc(err || "")}</div>
+    <button class="go" type="submit">로그인</button>
+    <p style="text-align:center;margin-top:30px"><a href="admin.html" style="color:var(--mute);font-size:14px">관리자 화면</a></p></form>`;
+  $(localStorage.getItem("lastId") ? "lpw" : "lid").focus();
+  $("lf").onsubmit = async e => {
+    e.preventDefault(); $("lerr").textContent = "확인 중…";
+    try { ME = await login($("lid").value, $("lpw").value); localStorage.setItem("lastId", $("lid").value.trim()); await start(); }
+    catch (er) { $("lerr").textContent = er.message; }
+  };
+}
+async function start() {
+  $("main").innerHTML = "<p>노선을 불러오는 중…</p>";
+  try { ROUTES = await loadRoutes(); }
+  catch (e) { return showLogin("노선을 볼 권한이 없습니다. 사무실에 문의해 주세요."); }
+  route();
+}
+(async () => {
+  const u = await whenAuthReady();
+  if (!u) return showLogin();
+  try { ME = await myProfile(); await start(); } catch (e) { showLogin(e.message); }
+})();
+loadKakao(() => { if (ROUTE) geocodeStops(ROUTE.stops, render); }, diag);
+</script>
+</body>
+</html>

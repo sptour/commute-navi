@@ -1,0 +1,97 @@
+package kr.commutenavi
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.webkit.*
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var web: WebView
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this)
+        setContentView(web)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.setGeolocationEnabled(true)
+        web.addJavascriptInterface(Bridge(), "NaviApp")
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
+                val u = req.url
+                if (u.scheme == "http" || u.scheme == "https") return false
+                try { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                catch (e: Exception) { Toast.makeText(this@MainActivity, "카카오맵 앱을 설치해 주세요.", Toast.LENGTH_LONG).show() }
+                return true
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(origin: String, cb: GeolocationPermissions.Callback) {
+                cb.invoke(origin, true, false)
+            }
+        }
+        web.loadUrl(BuildConfig.START_URL)
+        askPermissions()
+    }
+
+    private fun askPermissions() {
+        val need = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) need.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = need.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 1)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (web.canGoBack()) web.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 앱으로 돌아오면 화면에 현재 운행 상태를 알려 줌
+        web.evaluateJavascript("window.onAppResume && window.onAppResume()", null)
+    }
+
+    inner class Bridge {
+        @JavascriptInterface fun isApp(): Boolean = true
+
+        @JavascriptInterface fun canOverlay(): Boolean = Settings.canDrawOverlays(this@MainActivity)
+
+        @JavascriptInterface fun openOverlaySettings() {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+
+        /** routeJson: {id,name,departure,maxVia,stops:[{name,time,lat,lng}]}, seg: 시작할 구간(0부터) */
+        @JavascriptInterface fun startTrip(routeJson: String, seg: Int) {
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread { askPermissions(); Toast.makeText(this@MainActivity, "위치 권한을 허용해 주세요.", Toast.LENGTH_LONG).show() }
+                return
+            }
+            val i = Intent(this@MainActivity, TripService::class.java)
+                .setAction(TripService.ACTION_START)
+                .putExtra("route", routeJson).putExtra("seg", seg)
+            ContextCompat.startForegroundService(this@MainActivity, i)
+        }
+
+        @JavascriptInterface fun stopTrip() {
+            startService(Intent(this@MainActivity, TripService::class.java).setAction(TripService.ACTION_STOP))
+        }
+
+        /** {"running":true,"routeId":"..","seg":1} */
+        @JavascriptInterface fun status(): String = JSONObject()
+            .put("running", TripService.running)
+            .put("routeId", TripService.routeId)
+            .put("seg", TripService.seg).toString()
+    }
+}

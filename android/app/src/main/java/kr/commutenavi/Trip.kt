@@ -1,0 +1,58 @@
+package kr.commutenavi
+
+import android.net.Uri
+import org.json.JSONObject
+
+data class Stop(val name: String, val time: String, val lat: Double, val lng: Double)
+
+/** 노선 한 번 운행. 구간 = 시작 정류장 + 경유지 maxVia개 + 끝 정류장 (끝이 다음 구간의 시작) */
+class Trip(json: String) {
+    val routeId: String
+    val name: String
+    val departure: String
+    val stops: List<Stop>
+    val segments: List<IntRange>   // 정류장 인덱스 범위
+
+    init {
+        val o = JSONObject(json)
+        routeId = o.optString("id")
+        name = o.optString("name")
+        departure = o.optString("departure")
+        val arr = o.getJSONArray("stops")
+        stops = (0 until arr.length()).map {
+            val s = arr.getJSONObject(it)
+            Stop(s.optString("name"), s.optString("time"), s.optDouble("lat", Double.NaN), s.optDouble("lng", Double.NaN))
+        }
+        val maxVia = o.optInt("maxVia", 5)
+        val segs = mutableListOf<IntRange>()
+        var i = 0
+        while (i < stops.size - 1) {
+            val e = minOf(i + maxVia + 1, stops.size - 1)
+            segs.add(i..e); i = e
+        }
+        segments = segs
+    }
+
+    /** 카카오맵 앱 자동차 길찾기 주소 */
+    fun kakaoMapUri(seg: Int): Uri {
+        val r = segments[seg]
+        val ll = { s: Stop -> "${s.lat},${s.lng}" }
+        val sb = StringBuilder("kakaomap://route?sp=").append(ll(stops[r.first]))
+        val vias = (r.first + 1 until r.last).map { stops[it] }
+        vias.forEachIndexed { k, v -> sb.append("&vp").append(if (k == 0) "" else "${k + 1}").append("=").append(ll(v)) }
+        if (vias.isNotEmpty()) sb.append("&vn=").append(Uri.encode(vias[0].name))
+        sb.append("&ep=").append(ll(stops[r.last])).append("&by=CAR")
+        return Uri.parse(sb.toString())
+    }
+
+    fun segOf(stopIdx: Int): Int = segments.indexOfFirst { stopIdx > it.first && stopIdx <= it.last }.coerceAtLeast(0)
+}
+
+fun distM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val r = Math.PI / 180
+    val dLat = (lat2 - lat1) * r
+    val dLng = (lng2 - lng1) * r
+    val x = Math.sin(dLat / 2).let { it * it } +
+        Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLng / 2).let { it * it }
+    return 2 * 6371000 * Math.asin(Math.sqrt(x))
+}

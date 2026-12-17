@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>노선 관리 - 통근버스</title>
+<style>
+  * { box-sizing:border-box; }
+  body { background:#f1f5f9; }
+  .top { background:#C31F3A !important; border-bottom:3px solid #FACC15 !important; color:#fff; }
+  .top a { color:#fff; }
+  .top .logo { font-weight:800; display:flex; align-items:center; gap:8px; margin-right:6px; }
+  .top .logo i { font-style:normal; width:30px; height:30px; border-radius:8px; background:#2563eb; display:flex; align-items:center; justify-content:center; }
+  .top button:not(.pri) { background:rgba(255,255,255,.1); color:#fff; border-color:rgba(255,255,255,.25); }
+  .top button.dan { color:#fde68a; }
+  #side { background:#fff; }
+  body { margin:0; font-family:-apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-size:15px; color:#1b1f24; }
+  .bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px; background:#f3f4f6; border-bottom:1px solid #d6d9de; }
+  .bar input, .bar select { padding:7px 8px; border:1px solid #c3c8cf; border-radius:6px; font-size:15px; }
+  button { padding:7px 10px; border:1px solid #c3c8cf; background:#fff; border-radius:6px; cursor:pointer; font-size:14px; }
+  button.pri { background:#2563eb; color:#fff; border-color:#2563eb; font-weight:700; }
+  button.dan { color:#b91c1c; }
+  .wrap { display:flex; height:calc(100vh - 100px); }
+  #map { flex:1; min-height:300px; }
+  #side { width:400px; overflow:auto; border-left:1px solid #d6d9de; }
+  @media (max-width:800px) { .wrap { flex-direction:column; height:auto; } #map { height:55vh; flex:none; } #side { width:auto; border-left:0; } }
+  .help { padding:8px 10px; color:#555; font-size:13px; line-height:1.5; background:#fffbe6; border-bottom:1px solid #eee; }
+  .stop { display:flex; gap:4px; align-items:center; padding:6px 8px; border-bottom:1px solid #eee; }
+  .stop.sel { background:#eff6ff; }
+  .stop .no { width:24px; height:24px; border-radius:12px; background:#2563eb; color:#fff; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:center; flex:none; cursor:pointer; }
+  .stop .no.miss { background:#b91c1c; }
+  .stop input.nm { flex:1; min-width:0; padding:5px; border:1px solid #ddd; border-radius:4px; }
+  .stop input.tm { width:62px; padding:5px; border:1px solid #ddd; border-radius:4px; }
+  .stop button { padding:4px 6px; }
+  .segline { padding:2px 8px; font-size:12px; color:#2563eb; background:#eff6ff; font-weight:700; }
+  #results div { padding:6px 10px; border-bottom:1px solid #eee; cursor:pointer; }
+  #results div:hover { background:#f3f4f6; }
+  #results small { color:#777; }
+  .lbl { background:#2563eb; color:#fff; border-radius:12px; padding:1px 7px; font-size:12px; font-weight:700; border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.4); transform:translateY(-44px); }
+  #msg { padding:6px 10px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="bar top">
+  <span class="logo"><img src="logo-ko.png" alt="신평관광" style="height:22px">노선 관리</span>
+  <a href="./" style="text-decoration:none;font-size:13px">기사 화면 ↗</a>
+  <select id="sel"></select>
+  <button id="up" title="기사 화면에서 앞으로">▲ 앞으로</button>
+  <button id="down" title="기사 화면에서 뒤로">▼ 뒤로</button>
+  <button id="add">+ 새 노선</button>
+  <input id="rname" placeholder="노선 이름" style="width:200px">
+  <input id="rdep" type="time" title="출발시간">
+  <button id="del" class="dan">노선 삭제</button>
+  <span style="flex:1"></span>
+  <button id="save" class="pri">노선 저장</button>
+  <button id="staffBtn">👤 직원 관리</button>
+  <button id="outBtn">로그아웃</button>
+</div>
+<div class="bar">
+  <input id="q" placeholder="장소·정류장 검색 후 Enter (예: 김포 걸포북변역)" style="flex:1;min-width:200px">
+  <button id="qbtn">검색</button>
+</div>
+<div class="wrap">
+  <div id="map"></div>
+  <div id="side">
+    <div class="help">지도를 <b>클릭</b>하면 정류장이 순서대로 추가됩니다. 마커는 <b>끌어서</b> 위치를 옮길 수 있고, 목록에서 이름·시간·순서를 고칩니다.
+      빨간 번호는 위치가 없는 정류장입니다. 번호를 누른 뒤 지도를 클릭하면 그 정류장 위치가 바뀝니다.</div>
+    <div style="padding:8px 10px;border-bottom:1px solid #eee">
+      <b style="font-size:13px">📢 공지사항</b> <small style="color:#777">(기사 화면 맨 위에 보입니다. 출발지 주소, 유의사항 등)</small>
+      <textarea id="rnotice" rows="4" style="width:100%;margin-top:4px;padding:6px;border:1px solid #c3c8cf;border-radius:6px;font-size:14px;font-family:inherit" placeholder="예) 출발지: 김포시 구래동 ○○ 이마트 앞 버스정류장&#10;- 06:05까지 도착 대기&#10;- 장기사거리 정류장은 공사 중이라 10m 앞에 정차"></textarea>
+    </div>
+    <div id="msg"></div>
+    <div id="results"></div>
+    <div id="list"></div>
+  </div>
+</div>
+<div id="gate" style="position:fixed;inset:0;background:#C31F3A;z-index:50;display:flex;align-items:center;justify-content:center">
+  <form id="gf" style="width:340px;background:#fff;border-radius:16px;padding:6px 22px 22px;box-shadow:0 10px 30px rgba(0,0,0,.35)">
+    <div style="display:flex;align-items:center;gap:8px;margin-top:16px;font-weight:800;color:#0f172a"><span style="background:#C31F3A;border-radius:8px;padding:6px 10px;display:flex"><img src="logo-ko.png" alt="신평관광" style="height:20px"></span><span style="color:#64748b;font-size:14px">통근버스</span></div>
+    <h2 id="gtitle">관리자 로그인</h2>
+    <p id="ghelp" style="color:#555;font-size:14px"></p>
+    <div id="gname" style="display:none"><label>이름</label><input id="gn" style="width:100%;padding:10px;font-size:17px;margin:4px 0 10px"></div>
+    <label>아이디</label><input id="gi" autocapitalize="off" style="width:100%;padding:10px;font-size:17px;margin:4px 0 10px">
+    <label>비밀번호 (숫자 4~8자리)</label><input id="gp" type="password" inputmode="numeric" style="width:100%;padding:10px;font-size:17px;margin:4px 0 10px">
+    <div id="gerr" style="color:#b91c1c;min-height:22px"></div>
+    <button class="pri" style="width:100%;padding:12px;font-size:16px">확인</button>
+  </form>
+</div>
+<div id="staff" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;display:none;align-items:flex-start;justify-content:center;overflow:auto">
+  <div style="background:#fff;margin:40px 10px;padding:16px;border-radius:10px;width:100%;max-width:720px">
+    <div style="display:flex;align-items:center"><h3 style="margin:0">직원 관리</h3><span style="flex:1"></span><button id="staffClose">닫기</button></div>
+    <p style="color:#555;font-size:13px">기사는 아이디와 숫자 비밀번호로 로그인합니다. 퇴사자는 <b>차단</b>을 누르면 바로 노선을 볼 수 없습니다.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px;background:#f3f4f6;border-radius:8px">
+      <input id="sn" placeholder="이름 (예: 홍길동)" style="width:130px;padding:7px">
+      <input id="si" placeholder="아이디 (예: hong)" autocapitalize="off" style="width:130px;padding:7px">
+      <input id="sp" placeholder="비번 숫자 4~8자리" inputmode="numeric" style="width:130px;padding:7px">
+      <select id="sr" style="padding:7px"><option value="driver">기사</option><option value="admin">관리자</option></select>
+      <button id="sadd" class="pri">추가</button>
+    </div>
+    <div id="smsg" style="font-size:13px;min-height:18px"></div>
+    <table style="width:100%;border-collapse:collapse;font-size:14px" id="stbl"></table>
+  </div>
+</div>
+<script src="config.js"></script>
+<script type="module">
+import * as FB from "./fb.js";
+const $ = id => document.getElementById(id);
+let ROUTES = [], R = null, map, markers = [], labels = [], line, selIdx = -1, dirty = false, geocoder, places;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" })[c]);
+function msg(t, err) { $("msg").textContent = t; $("msg").style.color = err ? "#b91c1c" : "#15803d"; }
+function touch() { dirty = true; msg("저장하지 않은 변경이 있습니다.", true); }
+window.onbeforeunload = () => dirty ? "저장하지 않은 변경이 있습니다." : undefined;
+
+function fillSelect() {
+  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}</option>`).join("");
+  if (R) $("sel").value = ROUTES.indexOf(R);
+}
+function pick(i) {
+  R = ROUTES[i] || null; selIdx = -1; $("results").innerHTML = "";
+  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : "";
+  if (R && window.kakao && kakao.maps && kakao.maps.services) geocodeStops(R.stops, () => { draw(true); });
+  draw(true);
+}
+function draw(fit) {
+  if (!map) { if (R) renderList(); return; }
+  markers.forEach(m => m.setMap(null)); labels.forEach(l => l.setMap(null)); markers = []; labels = [];
+  if (line) line.setMap(null);
+  if (!R) { $("list").innerHTML = ""; return; }
+  const pts = [];
+  R.stops.forEach((s, i) => {
+    if (!s.lat) return;
+    const pos = new kakao.maps.LatLng(s.lat, s.lng); pts.push(pos);
+    const mk = new kakao.maps.Marker({ position: pos, draggable: true, map });
+    kakao.maps.event.addListener(mk, "dragend", () => { const p = mk.getPosition(); s.lat = p.getLat(); s.lng = p.getLng(); delete s.notFound; touch(); draw(); });
+    kakao.maps.event.addListener(mk, "click", () => select(i));
+    markers.push(mk);
+    labels.push(new kakao.maps.CustomOverlay({ position: pos, content: `<div class="lbl">${i + 1}</div>`, map, yAnchor: 0 }));
+  });
+  line = new kakao.maps.Polyline({ path: pts, strokeWeight: 4, strokeColor: "#2563eb", strokeOpacity: .7, map });
+  if (fit && pts.length) { const b = new kakao.maps.LatLngBounds(); pts.forEach(p => b.extend(p)); map.setBounds(b); }
+  renderList();
+}
+function segEnds() { // 기사 화면과 같은 규칙으로 구간 끝 정류장 번호
+  const ends = new Set(); let i = 0, n = R.stops.length;
+  while (i < n - 1) { const e = Math.min(i + APP.MAX_VIA + 1, n - 1); ends.add(e); i = e; }
+  return ends;
+}
+function renderList() {
+  const ends = segEnds(); let segNo = 1;
+  $("list").innerHTML = R.stops.map((s, i) => `
+    <div class="stop ${i === selIdx ? "sel" : ""}" data-i="${i}">
+      <span class="no ${s.lat ? "" : "miss"}" data-a="sel">${i + 1}</span>
+      <input class="tm" value="${esc(s.time)}" placeholder="06:00" data-a="time">
+      <input class="nm" value="${esc(s.name)}" data-a="name">
+      <button data-a="up">↑</button><button data-a="down">↓</button><button data-a="rm" class="dan">✕</button>
+    </div>${ends.has(i) && i < R.stops.length - 1 ? `<div class="segline">── ${segNo++}구간 끝 / ${segNo}구간 시작 ──</div>` : ""}`).join("")
+    + `<div class="help">정류장 ${R.stops.length}곳 → ${ends.size}구간 (구간당 경유지 ${APP.MAX_VIA}개)</div>`;
+}
+function select(i) {
+  selIdx = selIdx === i ? -1 : i; renderList();
+  const s = R.stops[i];
+  if (selIdx >= 0) { if (s.lat) map.panTo(new kakao.maps.LatLng(s.lat, s.lng)); msg(`${i + 1}번 선택됨: 지도를 클릭하면 이 정류장 위치를 옮깁니다.`); }
+  else msg("");
+}
+$("list").addEventListener("click", e => {
+  const a = e.target.dataset.a, row = e.target.closest(".stop"); if (!a || !row) return;
+  const i = +row.dataset.i, st = R.stops;
+  if (a === "sel") return select(i);
+  if (a === "up" && i > 0) [st[i - 1], st[i]] = [st[i], st[i - 1]];
+  else if (a === "down" && i < st.length - 1) [st[i + 1], st[i]] = [st[i], st[i + 1]];
+  else if (a === "rm") { if (!confirm(`'${st[i].name}' 정류장을 지울까요?`)) return; st.splice(i, 1); }
+  else return;
+  selIdx = -1; touch(); draw();
+});
+$("list").addEventListener("change", e => {
+  const a = e.target.dataset.a, row = e.target.closest(".stop"); if (!row) return;
+  const s = R.stops[+row.dataset.i];
+  if (a === "name") { s.name = e.target.value.trim(); }
+  if (a === "time") s.time = e.target.value.trim();
+  touch();
+});
+
+function addOrMove(lat, lng, name) {
+  if (!R) return alert("먼저 노선을 고르거나 새 노선을 만드세요.");
+  if (selIdx >= 0) { Object.assign(R.stops[selIdx], { lat, lng }); delete R.stops[selIdx].notFound; selIdx = -1; touch(); draw(); msg("위치를 옮겼습니다. 저장을 누르면 반영됩니다."); return; }
+  const s = { name: name || "새 정류장", time: "", lat, lng };
+  R.stops.push(s); touch(); draw();
+  if (!name) geocoder.coord2Address(lng, lat, (res, st) => {
+    if (st === kakao.maps.services.Status.OK && res[0]) {
+      s.name = (res[0].road_address || res[0].address).address_name; renderList();
+    }
+  });
+}
+
+function search() {
+  const q = $("q").value.trim(); if (!q) return;
+  places.keywordSearch(q, (data, st) => {
+    if (st !== kakao.maps.services.Status.OK) { $("results").innerHTML = "<div>검색 결과 없음</div>"; return; }
+    $("results").innerHTML = data.slice(0, 8).map((d, k) => `<div data-k="${k}"><b>${esc(d.place_name)}</b><br><small>${esc(d.road_address_name || d.address_name)}</small></div>`).join("")
+      + `<div style="color:#777;font-size:12px">누르면 ${selIdx >= 0 ? (selIdx + 1) + "번 정류장 위치로 지정" : "정류장으로 추가"}</div>`;
+    $("results").onclick = e => {
+      const k = e.target.closest("[data-k]")?.dataset.k; if (k == null) return;
+      const d = data[k]; $("results").innerHTML = "";
+      addOrMove(+d.y, +d.x, selIdx >= 0 ? undefined : d.place_name);
+      map.panTo(new kakao.maps.LatLng(+d.y, +d.x));
+    };
+    map.panTo(new kakao.maps.LatLng(+data[0].y, +data[0].x));
+  });
+}
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") search(); });
+$("qbtn").onclick = search;
+
+// 노선 순서 = 기사 화면 목록 순서 (왼쪽 위부터)
+function moveRoute(d) {
+  if (!R) return; const i = ROUTES.indexOf(R), j = i + d;
+  if (j < 0 || j >= ROUTES.length) return;
+  [ROUTES[i], ROUTES[j]] = [ROUTES[j], ROUTES[i]]; fillSelect(); touch();
+  msg(`순서를 바꿨습니다 (${j + 1}번째). 저장을 눌러야 기사 화면에 반영됩니다.`, true);
+}
+$("up").onclick = () => moveRoute(-1);
+$("down").onclick = () => moveRoute(1);
+$("sel").onchange = e => pick(+e.target.value);
+$("rname").onchange = e => { if (R) { R.name = e.target.value.trim(); fillSelect(); touch(); } };
+$("rnotice").oninput = e => { if (R) { R.notice = e.target.value; touch(); } };
+$("rdep").onchange = e => { if (R) { R.departure = e.target.value; fillSelect(); touch(); } };
+$("add").onclick = () => {
+  const name = prompt("새 노선 이름 (예: ○○전자 출근 2호차)"); if (!name) return;
+  const dep = prompt("출발시간 (예: 07:10)", "07:00") || "07:00";
+  R = { id: "r" + Date.now().toString(36), name: name.trim(), departure: dep.trim(), stops: [] };
+  ROUTES.push(R); fillSelect(); pick(ROUTES.length - 1); touch();
+  msg("지도를 클릭하거나 검색해서 정류장을 순서대로 추가하세요.");
+};
+$("del").onclick = () => {
+  if (!R || !confirm(`'${R.name}' 노선을 지울까요? 저장을 눌러야 반영됩니다.`)) return;
+  removed.push(R.id); ROUTES.splice(ROUTES.indexOf(R), 1); fillSelect(); pick(0); touch();
+};
+
+let removed = [];
+function cleanRoutes() {
+  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), order: k,
+    stops: r.stops.map(s => { const o = { name: s.name, time: s.time || "" }; if (s.lat) { o.lat = +(+s.lat).toFixed(6); o.lng = +(+s.lng).toFixed(6); } return o; }) }));
+}
+function checkBeforeSave() {
+  const miss = ROUTES.flatMap(r => r.stops.filter(s => !s.lat).map(s => `${r.name}: ${s.name}`));
+  return !miss.length || confirm("위치가 없는 정류장이 있습니다. 그래도 저장할까요?\n\n" + miss.join("\n"));
+}
+$("save").onclick = async () => {
+  if (!checkBeforeSave()) return;
+  try { msg("저장 중…"); await FB.saveRoutes(cleanRoutes(), removed); removed = []; dirty = false; msg("저장했습니다. 기사 화면에 바로 반영됩니다."); }
+  catch (e) { msg("저장 실패: " + e.message, true); }
+};
+$("outBtn").onclick = async () => { if (dirty && !confirm("저장하지 않은 변경이 있습니다. 로그아웃할까요?")) return; dirty = false; await FB.logout(); location.reload(); };
+
+// ===== 직원 관리 =====
+const smsg = (t, err) => { $("smsg").textContent = t; $("smsg").style.color = err ? "#b91c1c" : "#15803d"; };
+async function renderStaff() {
+  const us = (await FB.listUsers()).sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
+  $("stbl").innerHTML = `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>이름</th><th>아이디</th><th>구분</th><th>상태</th><th></th></tr>` +
+    us.map(u => `<tr style="border-bottom:1px solid #eee;${u.active ? "" : "color:#999"}" data-uid="${u.uid}">
+      <td style="padding:6px 0">${esc(u.name)}</td><td>${esc(u.loginId)}</td><td>${u.role === "admin" ? "관리자" : "기사"}</td>
+      <td>${u.active ? "사용" : "<b style='color:#b91c1c'>차단</b>"}</td>
+      <td style="text-align:right;white-space:nowrap">
+        ${u.uid === ME.uid ? "(나)" : `<button data-a="${u.active ? "block" : "unblock"}">${u.active ? "차단" : "차단 해제"}</button>
+        <button data-a="pin">비번 변경</button><button data-a="rm" class="dan">삭제</button>`}</td></tr>`).join("");
+}
+$("stbl").onclick = async e => {
+  const a = e.target.dataset.a, uid = e.target.closest("tr")?.dataset.uid; if (!a || !uid) return;
+  try {
+    if (a === "block") { if (!confirm("이 직원을 차단할까요? 바로 노선을 볼 수 없게 됩니다.")) return; await FB.setActive(uid, false); smsg("차단했습니다."); }
+    if (a === "unblock") { await FB.setActive(uid, true); smsg("차단을 풀었습니다."); }
+    if (a === "pin") { const p = prompt("새 비밀번호 (숫자 4~8자리)"); if (!p) return; await FB.resetPin(uid, p); smsg("비밀번호를 바꿨습니다. 폰에서 다시 로그인해야 합니다."); }
+    if (a === "rm") { if (!confirm("직원을 삭제할까요? 같은 아이디를 다시 쓸 수 있게 됩니다.")) return; await FB.removeUser(uid); smsg("삭제했습니다."); }
+    renderStaff();
+  } catch (er) { smsg(er.message, true); }
+};
+$("sadd").onclick = async () => {
+  try {
+    smsg("추가 중…");
+    await FB.addUser({ loginId: $("si").value, name: $("sn").value.trim(), pin: $("sp").value, role: $("sr").value });
+    smsg(`추가했습니다. 아이디 ${$("si").value.trim()} / 비밀번호 ${$("sp").value.trim()} 를 기사님께 알려 주세요.`);
+    $("si").value = $("sn").value = $("sp").value = ""; renderStaff();
+  } catch (e) { smsg(e.message, true); }
+};
+$("staffBtn").onclick = () => { $("staff").style.display = "flex"; smsg(""); renderStaff(); };
+$("staffClose").onclick = () => { $("staff").style.display = "none"; };
+
+// ===== 관리자 로그인 / 최초 관리자 만들기 =====
+let ME = null;
+async function gate() {
+  const setup = await FB.isSetupDone();
+  if (!setup) {
+    $("gtitle").textContent = "처음 관리자 만들기";
+    $("ghelp").textContent = "처음 한 번만 나오는 화면입니다. 관리자로 쓸 이름, 아이디, 비밀번호를 정해 주세요.";
+    $("gname").style.display = "block";
+  }
+  const u = await FB.whenAuthReady();
+  if (u && setup) { try { ME = await FB.myProfile(); } catch (e) { $("gerr").textContent = e.message; } }
+  if (ME && ME.role === "admin") return openEditor();
+  if (ME) { $("gerr").textContent = "관리자만 들어올 수 있습니다."; await FB.logout(); ME = null; }
+  $("gf").onsubmit = async e => {
+    e.preventDefault(); $("gerr").textContent = "확인 중…";
+    try {
+      if (!setup) await FB.setupFirstAdmin({ loginId: $("gi").value, name: $("gn").value.trim(), pin: $("gp").value });
+      else await FB.login($("gi").value, $("gp").value);
+      ME = await FB.myProfile();
+      if (ME.role !== "admin") { await FB.logout(); ME = null; throw new Error("관리자만 들어올 수 있습니다."); }
+      openEditor();
+    } catch (er) { $("gerr").textContent = er.message; }
+  };
+}
+async function openEditor() {
+  $("gate").style.display = "none";
+  ROUTES = await FB.loadRoutes();
+  ROUTES.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.departure.localeCompare(b.departure));
+  fillSelect(); pick(0);
+}
+loadKakao(() => {
+  map = new kakao.maps.Map($("map"), { center: new kakao.maps.LatLng(37.6, 126.75), level: 7 });
+  geocoder = new kakao.maps.services.Geocoder(); places = new kakao.maps.services.Places();
+  kakao.maps.event.addListener(map, "click", e => addOrMove(e.latLng.getLat(), e.latLng.getLng()));
+  if (ME && ROUTES.length) pick(0);
+}, t => msg(t, true));
+gate().catch(e => { $("gerr").textContent = "오류: " + e.message; });
+</script>
+</body>
+</html>
