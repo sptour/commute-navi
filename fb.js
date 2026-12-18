@@ -117,7 +117,7 @@ async function createAuthAccount(email, pin) {
   try { const c = await createUserWithEmailAndPassword(getAuth(tmp), email, pw(pin)); return c.user.uid; }
   finally { await deleteApp(tmp); }
 }
-export async function addUser({ loginId, name, pin, role }) {
+export async function addUser({ loginId, name, pin, role, vehicle }) {
   const id = normId(loginId);
   if (!/^[a-z0-9가-힣._-]{2,20}$/.test(id)) throw new Error("아이디는 2~20자 한글·영문·숫자로 해 주세요.");
   if (!validPin(pin)) throw new Error("비밀번호는 숫자 4~8자리로 해 주세요.");
@@ -125,13 +125,18 @@ export async function addUser({ loginId, name, pin, role }) {
   const email = encodeURIComponent(id).replace(/%/g, "") + "." + Date.now().toString(36) + DOMAIN;
   const uid = await createAuthAccount(email, pin);
   const b = writeBatch(db);
-  b.set(doc(db, "users", uid), { loginId: id, name: name || id, role: role || "driver", active: true, createdAt: serverTimestamp() });
+  b.set(doc(db, "users", uid), { loginId: id, name: name || id, role: role || "driver", vehicle: (vehicle || "").trim(), active: true, createdAt: serverTimestamp() });
   b.set(doc(db, "logins", id), { email, uid });
   await b.commit();
 }
 export async function setActive(uid, active) {
   const p = (await getDoc(doc(db, "users", uid))).data();
   await setDoc(doc(db, "users", uid), { ...p, active });
+}
+/** 기사 차종 (비우면 모든 노선 보임) */
+export async function setVehicle(uid, vehicle) {
+  const p = (await getDoc(doc(db, "users", uid))).data();
+  await setDoc(doc(db, "users", uid), { ...p, vehicle: (vehicle || "").trim() });
 }
 /** 비번 재설정: 새 계정을 만들고 아이디를 새 계정에 연결, 옛 계정은 막음 */
 export async function resetPin(uid, pin) {
@@ -140,7 +145,7 @@ export async function resetPin(uid, pin) {
   const email = encodeURIComponent(p.loginId).replace(/%/g, "") + "." + Date.now().toString(36) + DOMAIN;
   const nuid = await createAuthAccount(email, pin);
   const b = writeBatch(db);
-  b.set(doc(db, "users", nuid), { loginId: p.loginId, name: p.name, role: p.role, active: p.active, createdAt: serverTimestamp() });
+  b.set(doc(db, "users", nuid), { loginId: p.loginId, name: p.name, role: p.role, vehicle: p.vehicle || "", active: p.active, createdAt: serverTimestamp() });
   b.set(doc(db, "users", uid), { ...p, active: false, replacedBy: nuid });
   b.set(doc(db, "logins", p.loginId), { email, uid: nuid });
   await b.commit();

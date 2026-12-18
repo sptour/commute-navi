@@ -44,6 +44,8 @@ class TripService : Service(), LocationListener {
     private var atIdx = -1               // 지금 정차 중인 정류장 (없으면 -1). 떠나면 다음 정류장으로 바뀜
     private var legEnd = 0               // 지금 카카오맵 길찾기의 목적지 정류장
     private var lastLoc: Location? = null
+    private var atMin = Double.MAX_VALUE   // 정차 중 정류장에 가장 가까웠던 거리
+    private var flashedFor = -1            // 빨간 깜빡임을 이미 띄운 정류장
     private lateinit var wm: WindowManager
     private var bubble: LinearLayout? = null
     private var line1: TextView? = null
@@ -109,20 +111,33 @@ class TripService : Service(), LocationListener {
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
         lastLoc = loc
-        // 정차 중: 정류장에서 (도착 반경 + 30m) 넘게 벗어나면 출발로 보고 다음 정류장으로
         if (atIdx >= 0) {
             val s = t.stops[atIdx]
-            if (distM(loc.latitude, loc.longitude, s.lat, s.lng) > ARRIVE_M + 30) { nextIdx = atIdx + 1; atIdx = -1 }
-            update(loc); return
+            val d = distM(loc.latitude, loc.longitude, s.lat, s.lng)
+            if (d < atMin) atMin = d
+            // 정해진 출발시간 전에 정류장을 떠나기 시작하면 화면 빨간 깜빡임 (소리 없음). 늦은 건 표시 안 함
+            val moving = !loc.hasSpeed() || loc.speed > 2.5f
+            if (flashedFor != atIdx && moving && d > atMin + 50 && isBeforeSchedule(s.time)) {
+                flashedFor = atIdx; flashEarly(s.time)
+            }
+            // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
+            val n = atIdx + 1
+            val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
+                distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= ARRIVE_M && it < d }
+            if (d > ARRIVE_M + 30 || nearNext) {
+                if (flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
+                nextIdx = atIdx + 1; atIdx = -1
+                if (!nearNext) { update(loc); return }
+            } else { update(loc); return }
         }
-        // 지금 길찾기 구간에서 도착 반경 안에 들어온 가장 뒤 정류장 (정류장 하나를 놓쳐도 따라감)
+        // 순서대로: 아직 안 지난 정류장 중 반경 안에 든 가장 앞 정류장 (가까운 정류장, 같은 정류장 두 번도 순서대로)
         var reached = -1
         for (i in nextIdx..legEnd) {
             val s = t.stops[i]
-            if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) reached = i
+            if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) { reached = i; break }
         }
         if (reached >= 0) {
-            atIdx = reached
+            atIdx = reached; atMin = Double.MAX_VALUE
             if (reached == t.stops.size - 1) {
                 showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
                 ui.postDelayed({ finish() }, 8000)
@@ -139,6 +154,44 @@ class TripService : Service(), LocationListener {
             }
         }
         update(loc)
+    }
+
+    /** "06:15" 같은 출발시간보다 지금이 30초 넘게 이른지 */
+    private fun isBeforeSchedule(time: String): Boolean {
+        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(time.trim()) ?: return false
+        val c = java.util.Calendar.getInstance()
+        val now = c.timeInMillis
+        c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt()); c.set(java.util.Calendar.MINUTE, m.groupValues[2].toInt())
+        c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+        val diff = c.timeInMillis - now
+        return diff > 30_000 && diff < 3 * 3600_000
+    }
+
+    /** 화면 전체 빨간 깜빡임 4초 (터치는 그대로 됨) */
+    private fun flashEarly(time: String) {
+        ui.post {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "⚠ 출발시간($time) 전입니다", Toast.LENGTH_LONG).show(); return@post }
+            val dp = resources.displayMetrics.density
+            val frame = android.widget.FrameLayout(this).apply {
+                background = GradientDrawable().apply { setColor(0x40FF0000); setStroke((18 * dp).toInt(), 0xE6FF1E1E.toInt()) }
+            }
+            val tv = TextView(this).apply {
+                text = "⚠ 출발시간 전입니다\n출발 $time"; setTextColor(Color.WHITE); textSize = 26f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER; setPadding((20 * dp).toInt(), (16 * dp).toInt(), (20 * dp).toInt(), (16 * dp).toInt())
+                background = GradientDrawable().apply { setColor(0xF2DC2626.toInt()); cornerRadius = 16 * dp }
+            }
+            frame.addView(tv, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
+            try { wm.addView(frame, lp) } catch (e: Exception) { return@post }
+            android.animation.ObjectAnimator.ofFloat(frame, "alpha", 1f, 0.15f).apply {
+                duration = 350; repeatCount = 9; repeatMode = android.animation.ValueAnimator.REVERSE; start()
+            }
+            ui.postDelayed({ try { wm.removeView(frame) } catch (_: Exception) {} }, 4000)
+        }
     }
 
     private fun openRoute(s: Int) { trip?.let { openUri(it.kakaoMapUri(s)) } }
@@ -189,15 +242,15 @@ class TripService : Service(), LocationListener {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
-            background = GradientDrawable().apply { setColor(0xF2C31F3A.toInt()); cornerRadius = 14 * dp; setStroke((2 * dp).toInt(), 0xFFFACC15.toInt()) }
+            background = GradientDrawable().apply { setColor(0xF21D4ED8.toInt()); cornerRadius = 14 * dp; setStroke((2 * dp).toInt(), 0xFF93C5FD.toInt()) }
         }
         line1 = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
-        line2 = TextView(this).apply { setTextColor(0xFFFDE68A.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
+        line2 = TextView(this).apply { setTextColor(0xFFDBEAFE.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
         val again = TextView(this).apply {
-            text = "↻ 여기서 다시 안내"; setTextColor(0xFF7A1020.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            text = "↻ 여기서 다시 안내"; setTextColor(0xFF1D4ED8.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
-            background = GradientDrawable().apply { setColor(0xFFFACC15.toInt()); cornerRadius = 10 * dp }
+            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 10 * dp }
             setOnClickListener { rerouteHere() }
         }
         box.addView(line1); box.addView(line2)
@@ -234,7 +287,7 @@ class TripService : Service(), LocationListener {
             val tv = TextView(this).apply {
                 this.text = text; setTextColor(Color.WHITE); textSize = 22f; typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt())
-                background = GradientDrawable().apply { setColor(0xFFC31F3A.toInt()); cornerRadius = 18 * dp; setStroke((4 * dp).toInt(), 0xFFFACC15.toInt()) }
+                background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = 18 * dp; setStroke((4 * dp).toInt(), Color.WHITE) }
             }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),

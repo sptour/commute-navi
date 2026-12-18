@@ -43,6 +43,25 @@ class MainActivity : AppCompatActivity() {
         }
         web.loadUrl(BuildConfig.START_URL)
         askPermissions()
+        askBatteryUnrestricted()
+    }
+
+    /** 삼성 등에서 절전 때문에 운행 중 작은 창·위치 추적이 꺼지지 않도록 "배터리 제한 없음" 안내 */
+    private fun askBatteryUnrestricted() {
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("배터리 설정이 필요합니다")
+            .setMessage("운행 중에 다음 정류장 안내가 꺼지지 않도록\n이 앱의 배터리 사용을 \"제한 없음\"으로 바꿔 주세요.\n\n다음 화면에서 [허용]을 누르면 됩니다.")
+            .setPositiveButton("설정하기") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
+            .setNegativeButton("나중에", null)
+            .show()
     }
 
     private fun askPermissions() {

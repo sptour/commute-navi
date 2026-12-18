@@ -50,6 +50,8 @@
   <button id="add">+ 새 노선</button>
   <input id="rname" placeholder="노선 이름" style="width:200px">
   <input id="rdep" type="time" title="출발시간">
+  <input id="rveh" list="vehList" placeholder="차종 (비우면 모두)" title="이 차종 기사에게만 보입니다" style="width:140px">
+  <datalist id="vehList"><option value="25인승"><option value="28인승"><option value="45인승"></datalist>
   <button id="del" class="dan">노선 삭제</button>
   <span style="flex:1"></span>
   <button id="save" class="pri">노선 저장</button>
@@ -89,11 +91,12 @@
 <div id="staff" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;display:none;align-items:flex-start;justify-content:center;overflow:auto">
   <div style="background:#fff;margin:40px 10px;padding:16px;border-radius:10px;width:100%;max-width:720px">
     <div style="display:flex;align-items:center"><h3 style="margin:0">직원 관리</h3><span style="flex:1"></span><button id="staffClose">닫기</button></div>
-    <p style="color:#555;font-size:13px">기사는 아이디와 숫자 비밀번호로 로그인합니다. 퇴사자는 <b>차단</b>을 누르면 바로 노선을 볼 수 없습니다.</p>
+    <p style="color:#555;font-size:13px">차종을 정해 두면 그 차종 노선(노선 차종이 빈 것 포함)만 보입니다. 기사는 아이디와 숫자 비밀번호로 로그인합니다. 퇴사자는 <b>차단</b>을 누르면 바로 노선을 볼 수 없습니다.</p>
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;padding:8px;background:#f3f4f6;border-radius:8px">
       <input id="sn" placeholder="이름 (예: 홍길동)" style="width:130px;padding:7px">
       <input id="si" placeholder="아이디 (예: hong)" autocapitalize="off" style="width:130px;padding:7px">
       <input id="sp" placeholder="비번 숫자 4~8자리" inputmode="numeric" style="width:130px;padding:7px">
+      <input id="sv" list="vehList" placeholder="차종 (비우면 모든 노선)" style="width:150px;padding:7px">
       <select id="sr" style="padding:7px"><option value="driver">기사</option><option value="admin">관리자</option></select>
       <button id="sadd" class="pri">추가</button>
     </div>
@@ -112,12 +115,12 @@ function touch() { dirty = true; msg("저장하지 않은 변경이 있습니다
 window.onbeforeunload = () => dirty ? "저장하지 않은 변경이 있습니다." : undefined;
 
 function fillSelect() {
-  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}</option>`).join("");
+  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}${r.vehicle ? ` [${esc(r.vehicle)}]` : ""}</option>`).join("");
   if (R) $("sel").value = ROUTES.indexOf(R);
 }
 function pick(i) {
   R = ROUTES[i] || null; selIdx = -1; $("results").innerHTML = "";
-  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : "";
+  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : ""; $("rveh").value = R ? (R.vehicle || "") : "";
   if (R && window.kakao && kakao.maps && kakao.maps.services) geocodeStops(R.stops, () => { draw(true); });
   draw(true);
 }
@@ -221,6 +224,7 @@ $("up").onclick = () => moveRoute(-1);
 $("down").onclick = () => moveRoute(1);
 $("sel").onchange = e => pick(+e.target.value);
 $("rname").onchange = e => { if (R) { R.name = e.target.value.trim(); fillSelect(); touch(); } };
+$("rveh").onchange = e => { if (R) { R.vehicle = e.target.value.trim(); fillSelect(); touch(); } };
 $("rnotice").oninput = e => { if (R) { R.notice = e.target.value; touch(); } };
 $("rdep").onchange = e => { if (R) { R.departure = e.target.value; fillSelect(); touch(); } };
 $("add").onclick = () => {
@@ -237,7 +241,7 @@ $("del").onclick = () => {
 
 let removed = [];
 function cleanRoutes() {
-  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), order: k,
+  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), vehicle: (r.vehicle || "").trim(), order: k,
     stops: r.stops.map(s => { const o = { name: s.name, time: s.time || "" }; if (s.lat) { o.lat = +(+s.lat).toFixed(6); o.lng = +(+s.lng).toFixed(6); } return o; }) }));
 }
 function checkBeforeSave() {
@@ -258,15 +262,21 @@ async function renderStaff() {
   const last = uid => { const x = ss[uid]; if (!x) return "-"; const d = x.at?.toDate ? x.at.toDate() : new Date(x.authTime * 1000);
     return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")} · ${esc(x.device || "")}`; };
   const us = (await FB.listUsers()).sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
-  $("stbl").innerHTML = `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>이름</th><th>아이디</th><th>구분</th><th>상태</th><th>마지막 로그인</th><th></th></tr>` +
+  $("stbl").innerHTML = `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>이름</th><th>아이디</th><th>구분</th><th>차종</th><th>상태</th><th>마지막 로그인</th><th></th></tr>` +
     us.map(u => `<tr style="border-bottom:1px solid #eee;${u.active ? "" : "color:#999"}" data-uid="${u.uid}">
       <td style="padding:6px 0">${esc(u.name)}</td><td>${esc(u.loginId)}</td><td>${u.role === "admin" ? "관리자" : "기사"}</td>
+      <td><input data-a="veh" list="vehList" value="${esc(u.vehicle || "")}" placeholder="모두" style="width:80px;padding:3px"></td>
       <td>${u.active ? "사용" : "<b style='color:#b91c1c'>차단</b>"}</td>
       <td style="font-size:13px;color:#64748b">${last(u.uid)}</td>
       <td style="text-align:right;white-space:nowrap">
         ${u.uid === ME.uid ? "(나)" : `<button data-a="${u.active ? "block" : "unblock"}">${u.active ? "차단" : "차단 해제"}</button>
         <button data-a="pin">비번 변경</button><button data-a="rm" class="dan">삭제</button>`}</td></tr>`).join("");
 }
+$("stbl").onchange = async e => {
+  if (e.target.dataset.a !== "veh") return;
+  const uid = e.target.closest("tr")?.dataset.uid;
+  try { await FB.setVehicle(uid, e.target.value); smsg("차종을 바꿨습니다. 기사 화면에서 그 차종 노선만 보입니다."); } catch (er) { smsg(er.message, true); }
+};
 $("stbl").onclick = async e => {
   const a = e.target.dataset.a, uid = e.target.closest("tr")?.dataset.uid; if (!a || !uid) return;
   try {
@@ -280,9 +290,9 @@ $("stbl").onclick = async e => {
 $("sadd").onclick = async () => {
   try {
     smsg("추가 중…");
-    await FB.addUser({ loginId: $("si").value, name: $("sn").value.trim(), pin: $("sp").value, role: $("sr").value });
+    await FB.addUser({ loginId: $("si").value, name: $("sn").value.trim(), pin: $("sp").value, role: $("sr").value, vehicle: $("sv").value });
     smsg(`추가했습니다. 아이디 ${$("si").value.trim()} / 비밀번호 ${$("sp").value.trim()} 를 기사님께 알려 주세요.`);
-    $("si").value = $("sn").value = $("sp").value = ""; renderStaff();
+    $("si").value = $("sn").value = $("sp").value = $("sv").value = ""; renderStaff();
   } catch (e) { smsg(e.message, true); }
 };
 $("staffBtn").onclick = () => { $("staff").style.display = "flex"; smsg(""); renderStaff(); };
