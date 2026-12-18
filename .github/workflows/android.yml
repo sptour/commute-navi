@@ -15,13 +15,33 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       # 러너에 Android SDK가 이미 설치돼 있음 (ANDROID_HOME). 필요한 플랫폼은 Gradle이 받아 옴
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: "8.7" }
-      - name: Build APK
+        with: { gradle-version: "8.11.1" }
+      - name: Prepare signing key (GitHub Secrets)
+        env: { KS: "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" }
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          fi
+      - name: Build
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ "$SIGNED" = "1" ]; then gradle assembleRelease bundleRelease --no-daemon; else gradle assembleDebug --no-daemon; fi
       - name: Publish to "latest" release
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk commute-navi.apk
+          if [ "$SIGNED" = "1" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk commute-navi.apk
+            cp android/app/build/outputs/bundle/release/app-release.aab commute-navi.aab
+            FILES="commute-navi.apk commute-navi.aab"; NOTE="고정 서명. 플레이스토어에는 commute-navi.aab를 올리세요."
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk commute-navi.apk
+            FILES="commute-navi.apk"; NOTE="시험용 서명(서명 키 없음)."
+          fi
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest commute-navi.apk --title "기사용 앱 (최신)" --notes "빌드 #${{ github.run_number }} · 폰에서 commute-navi.apk를 받아 설치하세요."
+          gh release create latest $FILES --title "기사용 앱 (최신)" --notes "빌드 #${{ github.run_number }} · $NOTE"

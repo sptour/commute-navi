@@ -23,6 +23,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         web = WebView(this)
         setContentView(web)
+        // Android 15+ 는 화면 끝까지 그리므로 상태바·내비바만큼 여백 (API 36 대상 필수)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(web) { v, insets ->
+            val b = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            androidx.core.view.WindowInsetsCompat.CONSUMED
+        }
+        window.decorView.setBackgroundColor(0xFFC31F3A.toInt())  // 상태바 뒤는 상단과 같은 빨강
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = false
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.setGeolocationEnabled(true)
