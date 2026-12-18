@@ -49,6 +49,8 @@ class TripService : Service(), LocationListener {
     private var flashedFor = -1            // 빨간 깜빡임을 이미 띄운 정류장
     private var slowMs = 0L                // 정류장 반경 안에서 멈춰(거의 안 움직여) 있던 누적 시간
     private var lastFixAt = 0L
+    private var gpsAt = 0L                 // 마지막으로 GPS 위치를 받은 시각 (작은 창에 GPS 상태 표시)
+    private var gpsAcc = -1f
     private var dwelled = false            // 실제로 정류장에 정차했는지 (정차한 뒤 떠날 때만 깜빡임)
     private lateinit var wm: WindowManager
     private var bubble: LinearLayout? = null
@@ -58,6 +60,10 @@ class TripService : Service(), LocationListener {
     private var atRadius = ARRIVE_M          // 지금 정차 중인 정류장의 도착 반경
     private var banner: TextView? = null
     private val ui = Handler(Looper.getMainLooper())
+    // 위치가 한동안 안 들어와도 작은 창의 GPS 상태를 새로 고침
+    private val tick = object : Runnable {
+        override fun run() { if (running) { update(lastLoc); ui.postDelayed(this, 10_000) } }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,6 +95,7 @@ class TripService : Service(), LocationListener {
         startLocation()
         showBubble()
         update(null)
+        ui.removeCallbacks(tick); ui.postDelayed(tick, 10_000)
         openRoute(seg)
         return START_STICKY
     }
@@ -107,7 +114,7 @@ class TripService : Service(), LocationListener {
     private fun startLocation() {
         val lm = getSystemService(LOCATION_SERVICE) as LocationManager
         try {
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, this, Looper.getMainLooper())
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
         } catch (e: Exception) { }
         try {
             lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 10f, this, Looper.getMainLooper())
@@ -117,8 +124,16 @@ class TripService : Service(), LocationListener {
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
         // 부정확한 위치(통신망 위치, 오차 50m 넘음)는 정류장 판단에 쓰지 않음: 위치가 튀어서 잘못 깜빡이던 문제
-        if (loc.provider != LocationManager.GPS_PROVIDER || (loc.hasAccuracy() && loc.accuracy > 50f)) {
+        val isGps = loc.provider == LocationManager.GPS_PROVIDER
+        if (isGps) { gpsAt = System.currentTimeMillis(); gpsAcc = if (loc.hasAccuracy()) loc.accuracy else -1f }
+        if (!isGps || (loc.hasAccuracy() && loc.accuracy > 50f)) {
             if (lastLoc == null) lastLoc = loc
+            // 그래도 구간 끝 정류장(반경 300m)은 오차 100m 이내 위치로도 도착 처리: 다음 구간을 놓치지 않게
+            val e = t.stops.getOrNull(legEnd)
+            if (atIdx < 0 && e != null && !e.lat.isNaN() && legEnd >= nextIdx && (!loc.hasAccuracy() || loc.accuracy <= 100f) &&
+                distM(loc.latitude, loc.longitude, e.lat, e.lng) <= LEG_END_M) {
+                lastLoc = loc; arrive(t, legEnd, LEG_END_M, loc)
+            } else update(lastLoc)
             return
         }
         val now = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
@@ -141,7 +156,7 @@ class TripService : Service(), LocationListener {
             // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
             val n = atIdx + 1
             val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
-                distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= ARRIVE_M && it < d }
+                distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= (if (n == legEnd) LEG_END_M else ARRIVE_M) && it < d }
             if (d > atRadius + 30 || nearNext) {
                 if (dwelled && flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
                 nextIdx = atIdx + 1; atIdx = -1
@@ -155,24 +170,29 @@ class TripService : Service(), LocationListener {
             val r = if (i == legEnd) LEG_END_M else ARRIVE_M
             if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= r) { reached = i; atRadius = r; break }
         }
-        if (reached >= 0) {
-            atIdx = reached; atMin = Double.MAX_VALUE; slowMs = 0L; dwelled = false
-            if (reached == t.stops.size - 1) {
-                showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
-                ui.postDelayed({ finish() }, 8000)
-                return
-            }
-            if (reached == legEnd) {
-                // 다음 구간: 이 정류장에서 출발해 경유지 maxVia개 + 목적지
-                val from = legEnd
-                legEnd = minOf(from + t.maxVia + 1, t.stops.size - 1)
-                seg += 1
-                showBanner("구간 도착 → 다음 구간 안내 시작\n카카오맵에서 [안내 시작]을 눌러 주세요")
-                val s0 = t.stops[from]
-                ui.postDelayed({ openUri(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd)) }, 2500)
-            }
+        if (reached >= 0) { arrive(t, reached, atRadius, loc); return }
+        update(loc)
+    }
+
+    /** 정류장 도착 처리. 운행이 끝나면 true */
+    private fun arrive(t: Trip, reached: Int, radius: Double, loc: Location): Boolean {
+        atIdx = reached; atRadius = radius; atMin = Double.MAX_VALUE; slowMs = 0L; dwelled = false
+        if (reached == t.stops.size - 1) {
+            showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
+            ui.postDelayed({ finish() }, 8000)
+            return true
+        }
+        if (reached == legEnd) {
+            // 다음 구간: 이 정류장에서 출발해 경유지 maxVia개 + 목적지
+            val from = legEnd
+            legEnd = minOf(from + t.maxVia + 1, t.stops.size - 1)
+            seg += 1
+            showBanner("구간 도착 → 다음 구간 안내 시작\n카카오맵에서 [안내 시작]을 눌러 주세요")
+            val s0 = t.stops[from]
+            ui.postDelayed({ openUri(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd)) }, 2500)
         }
         update(loc)
+        return false
     }
 
     /** "06:15" 같은 출발시간보다 지금이 30초 넘게 이른지 */
@@ -249,7 +269,13 @@ class TripService : Service(), LocationListener {
         line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
         timeTv?.text = if (s.time.isNotBlank()) "출발 ${s.time}" else ""
         timeTv?.visibility = if (s.time.isNotBlank()) View.VISIBLE else View.GONE
-        line2?.text = "${d.removePrefix(" · ")}${if (d.isNotEmpty()) " · " else ""}남은 정류장 ${t.stops.size - i}곳"
+        val ago = System.currentTimeMillis() - gpsAt
+        val gps = when {
+            gpsAt == 0L || ago > 30_000 -> "⚠ GPS 신호 없음"
+            gpsAcc > 50f -> "GPS 약함 ±${gpsAcc.toInt()}m"
+            else -> "GPS ✓"
+        }
+        line2?.text = "${d.removePrefix(" · ")}${if (d.isNotEmpty()) " · " else ""}남은 ${t.stops.size - i}곳 · $gps"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
     }
@@ -323,6 +349,7 @@ class TripService : Service(), LocationListener {
 
     private fun finish() {
         running = false
+        ui.removeCallbacks(tick)
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }
