@@ -155,7 +155,7 @@ const IN_APP = !!(window.NaviApp && NaviApp.isApp && NaviApp.isApp());
 window.onAppResume = () => {
   if (!IN_APP || !ROUTE) return;
   const st = JSON.parse(NaviApp.status());
-  if (st.running && st.routeId === ROUTE.id && st.seg !== cur) setCur(st.seg);
+  if (st.running && st.routeId === ROUTE.id && Math.min(st.seg, segs.length - 1) !== cur) setCur(Math.min(st.seg, segs.length - 1));
 };
 
 function launch(seg) {

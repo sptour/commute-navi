@@ -42,6 +42,8 @@ class TripService : Service(), LocationListener {
     private var trip: Trip? = null
     private var nextIdx = 1              // 다음에 도착할 정류장
     private var atIdx = -1               // 지금 정차 중인 정류장 (없으면 -1). 떠나면 다음 정류장으로 바뀜
+    private var legEnd = 0               // 지금 카카오맵 길찾기의 목적지 정류장
+    private var lastLoc: Location? = null
     private lateinit var wm: WindowManager
     private var bubble: LinearLayout? = null
     private var line1: TextView? = null
@@ -70,6 +72,7 @@ class TripService : Service(), LocationListener {
         routeId = t.routeId
         nextIdx = t.segments[seg].first + 1
         atIdx = -1
+        legEnd = t.segments[seg].last
         running = true
 
         val n = notification("운행 시작: ${t.name}")
@@ -105,16 +108,16 @@ class TripService : Service(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
+        lastLoc = loc
         // 정차 중: 정류장에서 (도착 반경 + 30m) 넘게 벗어나면 출발로 보고 다음 정류장으로
         if (atIdx >= 0) {
             val s = t.stops[atIdx]
             if (distM(loc.latitude, loc.longitude, s.lat, s.lng) > ARRIVE_M + 30) { nextIdx = atIdx + 1; atIdx = -1 }
             update(loc); return
         }
-        val r = t.segments[seg]
-        // 현재 구간에서 도착 반경 안에 들어온 가장 뒤 정류장 (정류장 하나를 놓쳐도 따라감)
+        // 지금 길찾기 구간에서 도착 반경 안에 들어온 가장 뒤 정류장 (정류장 하나를 놓쳐도 따라감)
         var reached = -1
-        for (i in nextIdx..r.last) {
+        for (i in nextIdx..legEnd) {
             val s = t.stops[i]
             if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) reached = i
         }
@@ -125,19 +128,39 @@ class TripService : Service(), LocationListener {
                 ui.postDelayed({ finish() }, 8000)
                 return
             }
-            if (reached == r.last) {
+            if (reached == legEnd) {
+                // 다음 구간: 이 정류장에서 출발해 경유지 maxVia개 + 목적지
+                val from = legEnd
+                legEnd = minOf(from + t.maxVia + 1, t.stops.size - 1)
                 seg += 1
-                showBanner("${seg}구간 도착 → ${seg + 1}구간 안내 시작\n카카오맵에서 [안내 시작]을 눌러 주세요")
-                ui.postDelayed({ openRoute(seg) }, 2500)
+                showBanner("구간 도착 → 다음 구간 안내 시작\n카카오맵에서 [안내 시작]을 눌러 주세요")
+                val s0 = t.stops[from]
+                ui.postDelayed({ openUri(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd)) }, 2500)
             }
         }
         update(loc)
     }
 
-    private fun openRoute(s: Int) {
+    private fun openRoute(s: Int) { trip?.let { openUri(it.kakaoMapUri(s)) } }
+
+    /** 여기서 다시 안내: 지나간 정류장은 빼고 지금 위치에서 남은 정류장으로 카카오맵을 다시 염 */
+    private fun rerouteHere() {
         val t = trip ?: return
+        val from = if (atIdx >= 0) atIdx + 1 else nextIdx
+        if (from > t.stops.size - 1) { Toast.makeText(this, "남은 정류장이 없습니다.", Toast.LENGTH_SHORT).show(); return }
+        val loc = lastLoc ?: (getSystemService(LOCATION_SERVICE) as LocationManager).let {
+            try { it.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: it.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }
+            catch (e: SecurityException) { null }
+        }
+        if (loc == null) { Toast.makeText(this, "현재 위치를 아직 못 찾았습니다. 잠시 후 다시 눌러 주세요.", Toast.LENGTH_LONG).show(); return }
+        legEnd = minOf(from + t.maxVia, t.stops.size - 1)   // 지금 위치가 출발점이라 경유지 maxVia개 + 목적지
+        showBanner("${from + 1}번 정류장부터 다시 안내합니다\n카카오맵에서 [안내 시작]을 눌러 주세요")
+        ui.postDelayed({ openUri(t.kakaoMapUri(loc.latitude, loc.longitude, from, legEnd)) }, 1500)
+    }
+
+    private fun openUri(uri: android.net.Uri) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, t.kakaoMapUri(s)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             Toast.makeText(this, "카카오맵 앱을 설치해 주세요.", Toast.LENGTH_LONG).show()
         }
@@ -151,7 +174,7 @@ class TripService : Service(), LocationListener {
         val dist = if (!stopped && loc != null && !s.lat.isNaN()) distM(loc.latitude, loc.longitude, s.lat, s.lng) else -1.0
         val d = when { dist < 0 -> ""; dist >= 1000 -> " · %.1fkm".format(dist / 1000); else -> " · ${dist.toInt()}m" }
         line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
-        line2?.text = "${if (s.time.isNotBlank()) "출발 ${s.time}" else ""}$d  (${seg + 1}/${t.segments.size}구간)"
+        line2?.text = "${if (s.time.isNotBlank()) "출발 ${s.time}" else ""}$d  (남은 정류장 ${t.stops.size - i}곳)"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
     }
@@ -170,7 +193,15 @@ class TripService : Service(), LocationListener {
         }
         line1 = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
         line2 = TextView(this).apply { setTextColor(0xFFFDE68A.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
+        val again = TextView(this).apply {
+            text = "↻ 여기서 다시 안내"; setTextColor(0xFF7A1020.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+            background = GradientDrawable().apply { setColor(0xFFFACC15.toInt()); cornerRadius = 10 * dp }
+            setOnClickListener { rerouteHere() }
+        }
         box.addView(line1); box.addView(line2)
+        box.addView(again, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT

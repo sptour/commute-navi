@@ -12,6 +12,7 @@ class Trip(json: String) {
     val departure: String
     val stops: List<Stop>
     val segments: List<IntRange>   // 정류장 인덱스 범위
+    val maxVia: Int
 
     init {
         val o = JSONObject(json)
@@ -23,7 +24,7 @@ class Trip(json: String) {
             val s = arr.getJSONObject(it)
             Stop(s.optString("name"), s.optString("time"), s.optDouble("lat", Double.NaN), s.optDouble("lng", Double.NaN))
         }
-        val maxVia = o.optInt("maxVia", 5)
+        maxVia = o.optInt("maxVia", 5)
         val segs = mutableListOf<IntRange>()
         var i = 0
         while (i < stops.size - 1) {
@@ -42,6 +43,17 @@ class Trip(json: String) {
         vias.forEachIndexed { k, v -> sb.append("&vp").append(if (k == 0) "" else "${k + 1}").append("=").append(ll(v)) }
         if (vias.isNotEmpty()) sb.append("&vn=").append(Uri.encode(vias[0].name))
         sb.append("&ep=").append(ll(stops[r.last])).append("&by=CAR")
+        return Uri.parse(sb.toString())
+    }
+
+    /** 출발 위치(위도,경도)에서 from..to 정류장 (to가 목적지, 사이가 경유지) */
+    fun kakaoMapUri(spLat: Double, spLng: Double, from: Int, to: Int): Uri {
+        val ll = { s: Stop -> "${s.lat},${s.lng}" }
+        val sb = StringBuilder("kakaomap://route?sp=").append("$spLat,$spLng")
+        val vias = (from until to).map { stops[it] }
+        vias.forEachIndexed { k, v -> sb.append("&vp").append(if (k == 0) "" else "${k + 1}").append("=").append(ll(v)) }
+        if (vias.isNotEmpty()) sb.append("&vn=").append(Uri.encode(vias[0].name))
+        sb.append("&ep=").append(ll(stops[to])).append("&by=CAR")
         return Uri.parse(sb.toString())
     }
 
