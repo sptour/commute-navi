@@ -43,6 +43,11 @@ service cloud.firestore {
         && request.resource.data.authTime >= resource.data.authTime;
       allow delete: if admin();
     }
+    // 앱 설정: 사용 중인 직원은 읽기, 관리자만 수정
+    match /meta/app {
+      allow read: if active();
+      allow write: if admin();
+    }
     match /meta/setup {
       allow read: if true;
       allow create: if request.auth != null && request.resource.data.adminUid == request.auth.uid;

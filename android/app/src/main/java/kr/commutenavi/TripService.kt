@@ -59,6 +59,11 @@ class TripService : Service(), LocationListener {
     private var timeTv: TextView? = null
     private var atRadius = ARRIVE_M          // 지금 정차 중인 정류장의 도착 반경
     private var banner: TextView? = null
+    private var guide: View? = null          // 빨간 "안내 시작을 눌러 주세요" 안내 (출발하거나 누르면 닫힘)
+    private var hintBox: View? = null        // 카카오맵 [안내 시작] 버튼 자리 깜빡이는 네모
+    private var guideAnchor: Location? = null
+    private var guideOpen = false
+    private var hintAnim: android.animation.ObjectAnimator? = null
     private val ui = Handler(Looper.getMainLooper())
     // 위치가 한동안 안 들어와도 작은 창의 GPS 상태를 새로 고침
     private val tick = object : Runnable {
@@ -97,6 +102,7 @@ class TripService : Service(), LocationListener {
         update(null)
         ui.removeCallbacks(tick); ui.postDelayed(tick, 10_000)
         openRoute(seg)
+        showGuide("${t.name}\n${seg + 1}구간 안내")
         return START_STICKY
     }
 
@@ -135,6 +141,12 @@ class TripService : Service(), LocationListener {
                 lastLoc = loc; arrive(t, legEnd, LEG_END_M, loc)
             } else update(lastLoc)
             return
+        }
+        // 빨간 안내: 안내를 띄운 곳에서 50m 넘게 움직이면(출발하면) 닫음
+        if (guideOpen) {
+            val a = guideAnchor
+            if (a == null) guideAnchor = loc
+            else if (distM(loc.latitude, loc.longitude, a.latitude, a.longitude) > 50) hideGuide()
         }
         val now = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
         val dt = if (lastFixAt > 0) (now - lastFixAt).coerceIn(0, 10_000) else 0L
@@ -189,7 +201,7 @@ class TripService : Service(), LocationListener {
             val from = legEnd
             legEnd = minOf(from + t.maxVia + 1, t.stops.size - 1)
             seg += 1
-            showBanner("구간 도착 → 다음 구간 안내 시작\n카카오맵에서 [안내 시작]을 눌러 주세요")
+            showGuide("구간 도착\n${seg + 1}구간 안내")
             val s0 = t.stops[from]
             ui.postDelayed({ openUri(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd)) }, 2500)
         }
@@ -248,7 +260,7 @@ class TripService : Service(), LocationListener {
         }
         if (loc == null) { Toast.makeText(this, "현재 위치를 아직 못 찾았습니다. 잠시 후 다시 눌러 주세요.", Toast.LENGTH_LONG).show(); return }
         legEnd = minOf(from + t.maxVia, t.stops.size - 1)   // 지금 위치가 출발점이라 경유지 maxVia개 + 목적지
-        showBanner("${from + 1}번 정류장부터 다시 안내합니다\n카카오맵에서 [안내 시작]을 눌러 주세요")
+        showGuide("${from + 1}번 정류장부터\n다시 안내")
         ui.postDelayed({ openUri(t.kakaoMapUri(loc.latitude, loc.longitude, from, legEnd)) }, 1500)
     }
 
@@ -271,13 +283,14 @@ class TripService : Service(), LocationListener {
         line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
         timeTv?.text = if (s.time.isNotBlank()) "출발 ${s.time}" else ""
         timeTv?.visibility = if (s.time.isNotBlank()) View.VISIBLE else View.GONE
-        val ago = System.currentTimeMillis() - gpsAt
-        val gps = when {
-            gpsAt == 0L || ago > 30_000 -> "⚠ GPS 신호 없음"
-            gpsAcc > 50f -> "GPS 약함 ±${gpsAcc.toInt()}m"
-            else -> "GPS ✓"
+        val lost = gpsAt == 0L || System.currentTimeMillis() - gpsAt > 30_000
+        val left = when {
+            stopped -> "정차 중"
+            lost -> "⚠ GPS 신호 없음"
+            d.isNotEmpty() -> "다음 정류장까지 ${d.removePrefix(" · ")}"
+            else -> "위치 찾는 중"
         }
-        line2?.text = "${d.removePrefix(" · ")}${if (d.isNotEmpty()) " · " else ""}남은 ${t.stops.size - i}곳 · $gps"
+        line2?.text = "$left · 남은 ${t.stops.size - i}곳"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
     }
@@ -338,7 +351,7 @@ class TripService : Service(), LocationListener {
             val tv = TextView(this).apply {
                 this.text = text; setTextColor(Color.WHITE); textSize = 22f; typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt())
-                background = GradientDrawable().apply { setColor(0xFF2563EB.toInt()); cornerRadius = 18 * dp; setStroke((4 * dp).toInt(), Color.WHITE) }
+                background = GradientDrawable().apply { setColor(0xFFDC2626.toInt()); cornerRadius = 18 * dp; setStroke((4 * dp).toInt(), Color.WHITE) }
             }
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
@@ -349,9 +362,78 @@ class TripService : Service(), LocationListener {
         }
     }
 
+    /** 빨간 큰 안내 + [안내 시작] 자리 깜빡이는 네모. 버스가 50m 넘게 움직이거나 안내를 누르면 닫힘 */
+    private fun showGuide(title: String) {
+        val t = trip ?: return
+        ui.post {
+            hideGuideViews()
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "카카오맵에서 [안내 시작]을 눌러 주세요", Toast.LENGTH_LONG).show(); return@post }
+            val dp = resources.displayMetrics.density
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                setPadding((18 * dp).toInt(), (16 * dp).toInt(), (18 * dp).toInt(), (16 * dp).toInt())
+                background = GradientDrawable().apply { setColor(0xF2DC2626.toInt()); cornerRadius = 18 * dp; setStroke((4 * dp).toInt(), 0xFFFDE047.toInt()) }
+            }
+            box.addView(TextView(this).apply {
+                text = title; setTextColor(Color.WHITE); textSize = 22f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            })
+            box.addView(TextView(this).apply {
+                text = "▼ 아래 [안내 시작] 버튼을\n눌러 주세요 ▼"; setTextColor(0xFFFDE047.toInt()); textSize = 26f
+                typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; setPadding(0, (8 * dp).toInt(), 0, 0)
+            })
+            box.addView(TextView(this).apply {
+                text = "(이 안내를 누르면 닫힙니다)"; setTextColor(0xFFFEE2E2.toInt()); textSize = 13f; gravity = Gravity.CENTER
+                setPadding(0, (6 * dp).toInt(), 0, 0)
+            })
+            box.setOnClickListener { hideGuide() }
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.CENTER; horizontalMargin = 0.05f; y = -(40 * dp).toInt() }
+            try { wm.addView(box, lp); guide = box } catch (e: Exception) { }
+            if (t.hintOn) {
+                val dm = resources.displayMetrics
+                var sw = dm.widthPixels; var sh = dm.heightPixels
+                if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds.let { sw = it.width(); sh = it.height() }
+                val w = (sw * t.hintW / 100).toInt().coerceAtLeast((40 * dp).toInt())
+                val h = (sh * t.hintH / 100).toInt().coerceAtLeast((30 * dp).toInt())
+                val frame = View(this).apply {
+                    background = GradientDrawable().apply { setColor(0x00000000); cornerRadius = 10 * dp; setStroke((6 * dp).toInt(), 0xFFFF1E1E.toInt()) }
+                }
+                val flp = WindowManager.LayoutParams(w, h, overlayType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = (sw * t.hintX / 100).toInt() - w / 2; y = (sh * t.hintY / 100).toInt() - h / 2
+                    if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                try {
+                    wm.addView(frame, flp); hintBox = frame
+                    hintAnim = android.animation.ObjectAnimator.ofFloat(frame, "alpha", 1f, 0f).apply {
+                        duration = 450; repeatCount = android.animation.ValueAnimator.INFINITE
+                        repeatMode = android.animation.ValueAnimator.REVERSE; start()
+                    }
+                } catch (e: Exception) { }
+            }
+            guideAnchor = null; guideOpen = true
+        }
+    }
+
+    private fun hideGuideViews() {
+        guide?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        hintAnim?.cancel(); hintAnim = null
+        hintBox?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        guide = null; hintBox = null
+    }
+
+    private fun hideGuide() { ui.post { guideOpen = false; guideAnchor = null; hideGuideViews() } }
+
     private fun finish() {
         running = false
         ui.removeCallbacks(tick)
+        hideGuideViews(); guideOpen = false
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }

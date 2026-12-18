@@ -159,6 +159,11 @@ export async function removeUser(uid) {
 }
 
 // ===== 최초 관리자 만들기 (한 번만 가능) =====
+// 앱 설정 (meta/app): 카카오맵 [안내 시작] 버튼 자리 깜빡이는 네모 등. 못 읽으면 기본값
+export async function loadAppSettings() {
+  try { return (await getDoc(doc(db, "meta", "app"))).data() || {}; } catch (e) { return {}; }
+}
+export async function saveAppSettings(o) { await setDoc(doc(db, "meta", "app"), o, { merge: true }); }
 export async function isSetupDone() { return (await getDoc(doc(db, "meta", "setup"))).exists(); }
 export async function setupFirstAdmin({ loginId, name, pin }) {
   const id = normId(loginId);

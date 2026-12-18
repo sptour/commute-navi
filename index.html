@@ -79,8 +79,8 @@
   <button class="next" id="popNo">닫기</button></div></div>
 <script src="config.js"></script>
 <script type="module">
-import { login, logout, myProfile, whenAuthReady, loadRoutes, watchSession } from "./fb.js";
-let ROUTES = [], ROUTE = null, segs = [], cur = 0, stateKey = "";
+import { login, logout, myProfile, whenAuthReady, loadRoutes, watchSession, loadAppSettings } from "./fb.js";
+let ROUTES = [], ROUTE = null, segs = [], cur = 0, stateKey = "", SETTINGS = {};
 const $ = id => document.getElementById(id);
 window.onerror = (m, src, line) => diag("오류: " + m + " (" + (src||"").split("/").pop() + ":" + line + ")");
 function diag(msg) { $("diag").style.display = "block"; $("diag").textContent = msg; }
@@ -186,7 +186,7 @@ function launch(seg) {
     if (!NaviApp.canOverlay() && confirm("내비 위에 다음 정류장을 띄우려면 '다른 앱 위에 표시' 권한이 필요합니다.\n설정 화면으로 갈까요?")) { NaviApp.openOverlaySettings(); return; }
     const all = ROUTE.stops.filter(s => s.lat);
     if (all.length !== ROUTE.stops.length) { alert("위치가 없는 정류장이 있어 자동 안내를 시작할 수 없습니다. 노선 관리에서 위치를 지정해 주세요."); return; }
-    NaviApp.startTrip(JSON.stringify({ id: ROUTE.id, name: ROUTE.name, departure: ROUTE.departure, maxVia: APP.MAX_VIA,
+    NaviApp.startTrip(JSON.stringify({ id: ROUTE.id, name: ROUTE.name, departure: ROUTE.departure, maxVia: APP.MAX_VIA, hint: SETTINGS.hint || null,
       stops: ROUTE.stops.map(s => ({ name: s.name, time: s.time || "", lat: s.lat, lng: s.lng })) }), cur);
     return;
   }
@@ -267,6 +267,7 @@ async function start() {
   try { await watchSession(ME, msg => { ME = null; location.hash = ""; showLogin(msg); }); } catch (e) {}
   try { ROUTES = await loadRoutes(); }
   catch (e) { return showLogin("노선을 볼 권한이 없습니다. 사무실에 문의해 주세요."); }
+  loadAppSettings().then(s => { SETTINGS = s; });
   route();
 }
 (async () => {

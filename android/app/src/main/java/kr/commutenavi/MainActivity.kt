@@ -22,9 +22,12 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
-        setContentView(web)
+        // WebView 자체 여백은 화면에 반영이 안 돼서 바깥 틀에 여백을 줌 (카메라·상태바 아래부터 앱 시작)
+        val root = android.widget.FrameLayout(this)
+        root.addView(web, android.widget.FrameLayout.LayoutParams(-1, -1))
+        setContentView(root)
         // Android 15+ 는 화면 끝까지 그리므로 상태바·내비바만큼 여백 (API 36 대상 필수)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(web) { v, insets ->
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
             v.setPadding(b.left, b.top, b.right, b.bottom)
             androidx.core.view.WindowInsetsCompat.CONSUMED

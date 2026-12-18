@@ -13,6 +13,9 @@ class Trip(json: String) {
     val stops: List<Stop>
     val segments: List<IntRange>   // 정류장 인덱스 범위
     val maxVia: Int
+    // 카카오맵 [안내 시작] 버튼 자리에 깜빡이는 빨간 네모 (관리 화면 "앱 설정"에서 정함, 화면 크기 대비 %)
+    val hintOn: Boolean
+    val hintX: Double; val hintY: Double; val hintW: Double; val hintH: Double
 
     init {
         val o = JSONObject(json)
@@ -25,6 +28,12 @@ class Trip(json: String) {
             Stop(s.optString("name"), s.optString("time"), s.optDouble("lat", Double.NaN), s.optDouble("lng", Double.NaN))
         }
         maxVia = o.optInt("maxVia", 5)
+        val h = o.optJSONObject("hint")
+        hintOn = h?.optBoolean("on", true) ?: true
+        hintX = h?.optDouble("x", 75.0) ?: 75.0
+        hintY = h?.optDouble("y", 93.0) ?: 93.0
+        hintW = h?.optDouble("w", 46.0) ?: 46.0
+        hintH = h?.optDouble("h", 8.0) ?: 8.0
         val segs = mutableListOf<IntRange>()
         var i = 0
         while (i < stops.size - 1) {

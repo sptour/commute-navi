@@ -58,6 +58,7 @@
   <span style="flex:1"></span>
   <button id="save" class="pri">노선 저장</button>
   <button id="staffBtn">👤 직원 관리</button>
+  <button id="setBtn">⚙ 앱 설정</button>
   <button id="outBtn">로그아웃</button>
 </div>
 <div class="bar">
@@ -104,6 +105,27 @@
     </div>
     <div id="smsg" style="font-size:13px;min-height:18px"></div>
     <table style="width:100%;border-collapse:collapse;font-size:14px" id="stbl"></table>
+  </div>
+</div>
+<div id="sets" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;display:none;align-items:flex-start;justify-content:center;overflow:auto">
+  <div style="background:#fff;margin:40px 10px;padding:16px;border-radius:10px;width:100%;max-width:560px">
+    <div style="display:flex;align-items:center"><h3 style="margin:0">앱 설정</h3><span style="flex:1"></span><button id="setClose">닫기</button></div>
+    <p style="color:#555;font-size:13px">구간이 바뀔 때 카카오맵 <b>[안내 시작]</b> 버튼 자리에 빨간 네모를 깜빡여 줍니다. 위치는 화면 크기 대비 %입니다(왼쪽 위가 0, 오른쪽 아래가 100). 바꾸면 기사가 다음에 <b>운행을 시작할 때</b>부터 적용되고, 앱 업데이트는 필요 없습니다.</p>
+    <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
+      <div style="display:grid;grid-template-columns:auto 80px;gap:8px 10px;align-items:center;font-size:14px">
+        <label for="hOn">깜빡이는 네모</label><label><input type="checkbox" id="hOn"> 켜기</label>
+        <label for="hX">가운데 가로 위치 %</label><input id="hX" type="number" min="0" max="100" step="1" style="padding:6px">
+        <label for="hY">가운데 세로 위치 %</label><input id="hY" type="number" min="0" max="100" step="1" style="padding:6px">
+        <label for="hW">너비 %</label><input id="hW" type="number" min="5" max="100" step="1" style="padding:6px">
+        <label for="hH">높이 %</label><input id="hH" type="number" min="2" max="50" step="1" style="padding:6px">
+        <span></span><button id="hSave" class="pri">저장</button>
+      </div>
+      <div title="폰 화면 미리보기" style="position:relative;width:160px;height:340px;border:3px solid #111;border-radius:18px;background:linear-gradient(#e5e7eb,#cbd5e1);overflow:hidden">
+        <div style="position:absolute;left:0;right:0;top:40%;text-align:center;color:#64748b;font-size:12px">카카오맵 화면</div>
+        <div id="hPrev" style="position:absolute;border:3px solid #ff1e1e;border-radius:6px;box-sizing:border-box"></div>
+      </div>
+    </div>
+    <div id="hmsg" style="font-size:13px;min-height:18px;margin-top:8px"></div>
   </div>
 </div>
 <script src="config.js"></script>
@@ -320,6 +342,28 @@ $("sadd").onclick = async () => {
 };
 $("staffBtn").onclick = () => { $("staff").style.display = "flex"; smsg(""); renderStaff(); };
 $("staffClose").onclick = () => { $("staff").style.display = "none"; };
+
+// ===== 앱 설정: [안내 시작] 버튼 자리 깜빡이는 네모 =====
+const HINT_DEF = { on: true, x: 75, y: 93, w: 46, h: 8 };
+const hv = id => Number($(id).value);
+function hintPrev() {
+  const p = $("hPrev"), w = hv("hW"), h = hv("hH");
+  Object.assign(p.style, { left: (hv("hX") - w / 2) + "%", top: (hv("hY") - h / 2) + "%", width: w + "%", height: h + "%", display: $("hOn").checked ? "block" : "none" });
+}
+["hOn", "hX", "hY", "hW", "hH"].forEach(id => $(id).oninput = hintPrev);
+$("setBtn").onclick = async () => {
+  $("sets").style.display = "flex"; $("hmsg").textContent = "불러오는 중…";
+  const h = { ...HINT_DEF, ...((await FB.loadAppSettings()).hint || {}) };
+  $("hOn").checked = h.on !== false; $("hX").value = h.x; $("hY").value = h.y; $("hW").value = h.w; $("hH").value = h.h;
+  $("hmsg").textContent = ""; hintPrev();
+};
+$("setClose").onclick = () => { $("sets").style.display = "none"; };
+$("hSave").onclick = async () => {
+  const hint = { on: $("hOn").checked, x: hv("hX"), y: hv("hY"), w: hv("hW"), h: hv("hH") };
+  if ([hint.x, hint.y, hint.w, hint.h].some(n => !isFinite(n) || n < 0 || n > 100)) { $("hmsg").textContent = "0~100 사이 숫자로 넣어 주세요."; $("hmsg").style.color = "#b91c1c"; return; }
+  try { await FB.saveAppSettings({ hint }); $("hmsg").textContent = "저장했습니다. 기사가 다음에 운행을 시작할 때부터 적용됩니다."; $("hmsg").style.color = "#15803d"; }
+  catch (e) { $("hmsg").textContent = "저장 실패: Firebase 규칙을 새로 붙여 넣었는지 확인해 주세요. (" + e.message + ")"; $("hmsg").style.color = "#b91c1c"; }
+};
 
 // ===== 관리자 로그인 / 최초 관리자 만들기 =====
 let ME = null;
