@@ -148,6 +148,12 @@ class TripService : Service(), LocationListener {
             val slow = loc.hasSpeed() && loc.speed < 1.4f
             if (slow && d <= ARRIVE_M) slowMs += dt
             if (slowMs >= 8_000) dwelled = true
+            // 빨간 깜빡임은 빨리: 정류장에 가장 가까웠던 곳에서 40m 넘게 멀어지고(정류장에서 50m 이상) 시속 7km 넘게 움직이면, 출발시간 전일 때 (소리 없음)
+            // 다가가는 중에는 거리가 줄기만 하므로 뜨지 않음
+            val moving = loc.hasSpeed() && loc.speed > 2f
+            if (flashedFor != atIdx && moving && d > 50 && d > atMin + 40 && isBeforeSchedule(s.time)) {
+                flashedFor = atIdx; flashEarly(s.time)
+            }
             // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
             val n = atIdx + 1
             val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
