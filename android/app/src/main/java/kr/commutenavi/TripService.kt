@@ -148,17 +148,13 @@ class TripService : Service(), LocationListener {
             val slow = loc.hasSpeed() && loc.speed < 1.4f
             if (slow && d <= ARRIVE_M) slowMs += dt
             if (slowMs >= 8_000) dwelled = true
-            // 정차했다가, 정해진 출발시간 전에 시속 11km 넘게 정류장에서 멀어지기 시작하면 빨간 깜빡임 (소리 없음)
-            val moving = loc.hasSpeed() && loc.speed > 3f
-            if (dwelled && flashedFor != atIdx && moving && d > atMin + 40 && isBeforeSchedule(s.time)) {
-                flashedFor = atIdx; flashEarly(s.time)
-            }
             // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
             val n = atIdx + 1
             val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
                 distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= (if (n == legEnd) LEG_END_M else ARRIVE_M) && it < d }
             if (d > atRadius + 30 || nearNext) {
-                if (dwelled && flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
+                // 정류장 지역에 들어왔다가 벗어날 때 출발시간 전이면 빨간 깜빡임 (소리 없음). 앞차 때문에 서 있었는지는 따지지 않음
+                if (flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
                 nextIdx = atIdx + 1; atIdx = -1
                 if (!nearNext) { update(loc); return }
             } else { update(loc); return }
