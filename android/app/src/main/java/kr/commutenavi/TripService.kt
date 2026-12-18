@@ -33,6 +33,7 @@ class TripService : Service(), LocationListener {
         const val ACTION_START = "start"
         const val ACTION_STOP = "stop"
         const val ARRIVE_M = 150.0      // 정류장 도착으로 보는 거리
+        const val LEG_END_M = 300.0     // 구간 끝 정류장은 넓게 (위치가 조금 어긋나도 다음 구간을 놓치지 않게)
         const val CH = "trip"
         @Volatile var running = false
         @Volatile var routeId = ""
@@ -53,6 +54,8 @@ class TripService : Service(), LocationListener {
     private var bubble: LinearLayout? = null
     private var line1: TextView? = null
     private var line2: TextView? = null
+    private var timeTv: TextView? = null
+    private var atRadius = ARRIVE_M          // 지금 정차 중인 정류장의 도착 반경
     private var banner: TextView? = null
     private val ui = Handler(Looper.getMainLooper())
 
@@ -139,7 +142,7 @@ class TripService : Service(), LocationListener {
             val n = atIdx + 1
             val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
                 distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= ARRIVE_M && it < d }
-            if (d > ARRIVE_M + 30 || nearNext) {
+            if (d > atRadius + 30 || nearNext) {
                 if (dwelled && flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
                 nextIdx = atIdx + 1; atIdx = -1
                 if (!nearNext) { update(loc); return }
@@ -149,7 +152,8 @@ class TripService : Service(), LocationListener {
         var reached = -1
         for (i in nextIdx..legEnd) {
             val s = t.stops[i]
-            if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) { reached = i; break }
+            val r = if (i == legEnd) LEG_END_M else ARRIVE_M
+            if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= r) { reached = i; atRadius = r; break }
         }
         if (reached >= 0) {
             atIdx = reached; atMin = Double.MAX_VALUE; slowMs = 0L; dwelled = false
@@ -228,7 +232,8 @@ class TripService : Service(), LocationListener {
 
     private fun openUri(uri: android.net.Uri) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // 안내 중인 카카오맵이 새 경로를 무시하지 않도록 기존 화면을 정리하고 새로 엶
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         } catch (e: Exception) {
             Toast.makeText(this, "카카오맵 앱을 설치해 주세요.", Toast.LENGTH_LONG).show()
         }
@@ -242,7 +247,9 @@ class TripService : Service(), LocationListener {
         val dist = if (!stopped && loc != null && !s.lat.isNaN()) distM(loc.latitude, loc.longitude, s.lat, s.lng) else -1.0
         val d = when { dist < 0 -> ""; dist >= 1000 -> " · %.1fkm".format(dist / 1000); else -> " · ${dist.toInt()}m" }
         line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
-        line2?.text = "${if (s.time.isNotBlank()) "출발 ${s.time}" else ""}$d  (남은 정류장 ${t.stops.size - i}곳)"
+        timeTv?.text = if (s.time.isNotBlank()) "출발 ${s.time}" else ""
+        timeTv?.visibility = if (s.time.isNotBlank()) View.VISIBLE else View.GONE
+        line2?.text = "${d.removePrefix(" · ")}${if (d.isNotEmpty()) " · " else ""}남은 정류장 ${t.stops.size - i}곳"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
     }
@@ -260,7 +267,8 @@ class TripService : Service(), LocationListener {
             background = GradientDrawable().apply { setColor(0xF21D4ED8.toInt()); cornerRadius = 14 * dp; setStroke((2 * dp).toInt(), 0xFF93C5FD.toInt()) }
         }
         line1 = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; maxLines = 1 }
-        line2 = TextView(this).apply { setTextColor(0xFFDBEAFE.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD }
+        timeTv = TextView(this).apply { setTextColor(0xFFFDE047.toInt()); textSize = 26f; typeface = Typeface.DEFAULT_BOLD; setShadowLayer(3f, 0f, 1f, 0x80000000.toInt()) }
+        line2 = TextView(this).apply { setTextColor(0xFFDBEAFE.toInt()); textSize = 13f }
         val again = TextView(this).apply {
             text = "↻ 여기서 다시 안내"; setTextColor(0xFF1D4ED8.toInt()); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -268,7 +276,7 @@ class TripService : Service(), LocationListener {
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 10 * dp }
             setOnClickListener { rerouteHere() }
         }
-        box.addView(line1); box.addView(line2)
+        box.addView(line1); box.addView(timeTv); box.addView(line2)
         box.addView(again, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
