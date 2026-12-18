@@ -46,6 +46,9 @@ class TripService : Service(), LocationListener {
     private var lastLoc: Location? = null
     private var atMin = Double.MAX_VALUE   // 정차 중 정류장에 가장 가까웠던 거리
     private var flashedFor = -1            // 빨간 깜빡임을 이미 띄운 정류장
+    private var slowMs = 0L                // 정류장 반경 안에서 멈춰(거의 안 움직여) 있던 누적 시간
+    private var lastFixAt = 0L
+    private var dwelled = false            // 실제로 정류장에 정차했는지 (정차한 뒤 떠날 때만 깜빡임)
     private lateinit var wm: WindowManager
     private var bubble: LinearLayout? = null
     private var line1: TextView? = null
@@ -110,14 +113,26 @@ class TripService : Service(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
+        // 부정확한 위치(통신망 위치, 오차 50m 넘음)는 정류장 판단에 쓰지 않음: 위치가 튀어서 잘못 깜빡이던 문제
+        if (loc.provider != LocationManager.GPS_PROVIDER || (loc.hasAccuracy() && loc.accuracy > 50f)) {
+            if (lastLoc == null) lastLoc = loc
+            return
+        }
+        val now = loc.time.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val dt = if (lastFixAt > 0) (now - lastFixAt).coerceIn(0, 10_000) else 0L
+        lastFixAt = now
         lastLoc = loc
         if (atIdx >= 0) {
             val s = t.stops[atIdx]
             val d = distM(loc.latitude, loc.longitude, s.lat, s.lng)
             if (d < atMin) atMin = d
-            // 정해진 출발시간 전에 정류장을 떠나기 시작하면 화면 빨간 깜빡임 (소리 없음). 늦은 건 표시 안 함
-            val moving = !loc.hasSpeed() || loc.speed > 2.5f
-            if (flashedFor != atIdx && moving && d > atMin + 50 && isBeforeSchedule(s.time)) {
+            // 정차 판단: 반경 안에서 시속 5km 미만으로 8초 넘게 있으면 "정차함"
+            val slow = loc.hasSpeed() && loc.speed < 1.4f
+            if (slow && d <= ARRIVE_M) slowMs += dt
+            if (slowMs >= 8_000) dwelled = true
+            // 정차했다가, 정해진 출발시간 전에 시속 11km 넘게 정류장에서 멀어지기 시작하면 빨간 깜빡임 (소리 없음)
+            val moving = loc.hasSpeed() && loc.speed > 3f
+            if (dwelled && flashedFor != atIdx && moving && d > atMin + 40 && isBeforeSchedule(s.time)) {
                 flashedFor = atIdx; flashEarly(s.time)
             }
             // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
@@ -125,7 +140,7 @@ class TripService : Service(), LocationListener {
             val nearNext = n < t.stops.size && !t.stops[n].lat.isNaN() && d > 60 &&
                 distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= ARRIVE_M && it < d }
             if (d > ARRIVE_M + 30 || nearNext) {
-                if (flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
+                if (dwelled && flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
                 nextIdx = atIdx + 1; atIdx = -1
                 if (!nearNext) { update(loc); return }
             } else { update(loc); return }
@@ -137,7 +152,7 @@ class TripService : Service(), LocationListener {
             if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) { reached = i; break }
         }
         if (reached >= 0) {
-            atIdx = reached; atMin = Double.MAX_VALUE
+            atIdx = reached; atMin = Double.MAX_VALUE; slowMs = 0L; dwelled = false
             if (reached == t.stops.size - 1) {
                 showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
                 ui.postDelayed({ finish() }, 8000)
