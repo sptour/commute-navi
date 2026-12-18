@@ -51,6 +51,7 @@
   .route-card { display:block; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 16px; margin-bottom:10px; color:var(--fg); text-decoration:none; box-shadow:0 1px 2px rgba(15,23,42,.05); }
   .route-card:active { border-color:var(--acc); background:var(--accbg); }
   .route-card { position:relative; }
+  .route-card .days { display:inline-block; margin-left:6px; vertical-align:4px; font-size:13px; font-weight:800; color:#1e40af; background:#dbeafe; border-radius:999px; padding:1px 8px; }
   .route-card .star { position:absolute; top:8px; right:8px; font-size:26px; line-height:1; color:#cbd5e1; padding:4px 6px; }
   .route-card .star.on { color:#f59e0b; }
   .route-card b { font-size:18px; display:block; margin-top:4px; word-break:keep-all; line-height:1.3; }
@@ -94,6 +95,7 @@ function splitSegments(stops, maxVia) {
 }
 
 // ===== 첫 화면: 노선 목록 =====
+let SHOW_ALL = false;
 function renderList() {
   ROUTE = null;
   $("hdr").innerHTML = `<div class="dep"><span class="dep-time" style="font-size:26px">노선 선택</span>
@@ -102,14 +104,19 @@ function renderList() {
     <div class="route-name">${esc(ME ? ME.name : "")}님</div>`;
   $("logoutBtn").onclick = async () => { if (confirm("로그아웃할까요?")) { await logout(); location.hash = ""; showLogin(); } };
   // 차종이 정해진 기사는 자기 차종 노선만 (노선 차종이 비어 있으면 모두에게 보임). 관리자는 전부
-  const mine = ROUTES.filter(r => ME.role === "admin" || !ME.vehicle || !r.vehicle || r.vehicle === ME.vehicle);
+  const byVeh = ROUTES.filter(r => ME.role === "admin" || !ME.vehicle || !r.vehicle || r.vehicle === ME.vehicle);
+  // 오늘 요일에 운행하는 노선만 (전체 보기를 누르면 다 보임)
+  const mine = SHOW_ALL ? byVeh : byVeh.filter(runsToday);
+  const hidden = byVeh.length - mine.length;
   const favs = new Set(JSON.parse(localStorage.getItem("fav:" + ME.uid) || "[]"));
   const sorted = [...mine].sort((a, b) => (favs.has(b.id) - favs.has(a.id)) || (a.order ?? 999) - (b.order ?? 999) || a.departure.localeCompare(b.departure));
   $("main").innerHTML = sorted.length ? `<div class="grid">${sorted.map(r => `<a class="route-card" href="#${encodeURIComponent(r.id)}">
       <span class="star${favs.has(r.id) ? " on" : ""}" data-fav="${esc(r.id)}">${favs.has(r.id) ? "★" : "☆"}</span>
-      <span class="tm">${esc(r.departure)}</span><b>${esc(r.name)}</b></a>`).join("")}</div>`
+      <span class="tm">${esc(r.departure)}</span>${daysLabel(r.days) ? `<span class="days">${esc(daysLabel(r.days))}</span>` : ""}<b>${esc(r.name)}</b></a>`).join("")}</div>`
     : "<p>등록된 노선이 없습니다. 노선 관리에서 추가하세요.</p>";
-  $("note").textContent = sorted.length ? "☆를 누르면 자주 가는 노선이 맨 앞에 옵니다." : "";
+  $("note").innerHTML = `${DAY_NAMES[new Date().getDay()]}요일 운행 노선${SHOW_ALL ? "(전체)" : ""}입니다. ☆를 누르면 자주 가는 노선이 맨 앞에 옵니다.
+    ${hidden || SHOW_ALL ? `<br><a href="#" id="toggleAll" style="color:var(--acc);font-weight:700">${SHOW_ALL ? "오늘 노선만 보기" : `다른 요일 노선도 보기 (${hidden}개)`}</a>` : ""}`;
+  if ($("toggleAll")) $("toggleAll").onclick = e => { e.preventDefault(); SHOW_ALL = !SHOW_ALL; renderList(); };
   $("main").onclick = e => {
     const id = e.target.dataset && e.target.dataset.fav; if (!id) return;
     e.preventDefault(); e.stopPropagation();

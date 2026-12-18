@@ -51,6 +51,8 @@
   <input id="rname" placeholder="노선 이름" style="width:200px">
   <input id="rdep" type="time" title="출발시간">
   <input id="rveh" list="vehList" placeholder="차종 (비우면 모두)" title="이 차종 기사에게만 보입니다" style="width:140px">
+  <span id="rdays" title="운행 요일 (하나도 안 고르면 매일)" style="display:flex;gap:2px;align-items:center"></span>
+  <button id="copy" title="이 노선을 복사해 다른 요일용으로">⧉ 노선 복사</button>
   <datalist id="vehList"><option value="25인승"><option value="28인승"><option value="45인승"></datalist>
   <button id="del" class="dan">노선 삭제</button>
   <span style="flex:1"></span>
@@ -115,12 +117,12 @@ function touch() { dirty = true; msg("저장하지 않은 변경이 있습니다
 window.onbeforeunload = () => dirty ? "저장하지 않은 변경이 있습니다." : undefined;
 
 function fillSelect() {
-  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}${r.vehicle ? ` [${esc(r.vehicle)}]` : ""}</option>`).join("");
+  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}${r.vehicle ? ` [${esc(r.vehicle)}]` : ""}${daysLabel(r.days) ? ` (${esc(daysLabel(r.days))})` : ""}</option>`).join("");
   if (R) $("sel").value = ROUTES.indexOf(R);
 }
 function pick(i) {
   R = ROUTES[i] || null; selIdx = -1; $("results").innerHTML = "";
-  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : ""; $("rveh").value = R ? (R.vehicle || "") : "";
+  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : ""; $("rveh").value = R ? (R.vehicle || "") : ""; renderDays();
   if (R && window.kakao && kakao.maps && kakao.maps.services) geocodeStops(R.stops, () => { draw(true); });
   draw(true);
 }
@@ -227,6 +229,27 @@ $("rname").onchange = e => { if (R) { R.name = e.target.value.trim(); fillSelect
 $("rveh").onchange = e => { if (R) { R.vehicle = e.target.value.trim(); fillSelect(); touch(); } };
 $("rnotice").oninput = e => { if (R) { R.notice = e.target.value; touch(); } };
 $("rdep").onchange = e => { if (R) { R.departure = e.target.value; fillSelect(); touch(); } };
+// 운행 요일 (월~일 순서로 표시, 저장은 0=일 … 6=토)
+function renderDays() {
+  const days = new Set((R && R.days) || []);
+  $("rdays").innerHTML = [1, 2, 3, 4, 5, 6, 0].map(d => `<label style="font-size:13px;display:flex;align-items:center;padding:3px 5px;border-radius:5px;cursor:pointer;
+      background:${days.has(d) ? "#2563eb" : "#fff"};color:${days.has(d) ? "#fff" : "#333"};border:1px solid #c3c8cf">
+      <input type="checkbox" data-d="${d}" ${days.has(d) ? "checked" : ""} style="display:none">${DAY_NAMES[d]}</label>`).join("")
+    + `<small style="color:#888;margin-left:4px">${days.size ? "" : "매일"}</small>`;
+}
+$("rdays").onchange = e => {
+  if (!R || e.target.dataset.d == null) return;
+  const d = +e.target.dataset.d, days = new Set(R.days || []);
+  e.target.checked ? days.add(d) : days.delete(d);
+  R.days = [...days].sort(); renderDays(); fillSelect(); touch();
+};
+$("copy").onclick = () => {
+  if (!R) return;
+  const c = JSON.parse(JSON.stringify(R));
+  c.id = "r" + Date.now().toString(36); c.name = R.name + " (복사)";
+  ROUTES.splice(ROUTES.indexOf(R) + 1, 0, c); fillSelect(); pick(ROUTES.indexOf(c)); touch();
+  msg("복사했습니다. 이름·요일·시간을 바꾼 뒤 저장하세요.", true);
+};
 $("add").onclick = () => {
   const name = prompt("새 노선 이름 (예: ○○전자 출근 2호차)"); if (!name) return;
   const dep = prompt("출발시간 (예: 07:10)", "07:00") || "07:00";
@@ -241,7 +264,7 @@ $("del").onclick = () => {
 
 let removed = [];
 function cleanRoutes() {
-  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), vehicle: (r.vehicle || "").trim(), order: k,
+  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), vehicle: (r.vehicle || "").trim(), days: r.days || [], order: k,
     stops: r.stops.map(s => { const o = { name: s.name, time: s.time || "" }; if (s.lat) { o.lat = +(+s.lat).toFixed(6); o.lng = +(+s.lng).toFixed(6); } return o; }) }));
 }
 function checkBeforeSave() {

@@ -45,3 +45,15 @@ window.loadKakao = function (cb, onErr) {
   m.onerror = () => onErr("카카오 지도 SDK를 불러오지 못했습니다. 도메인 등록과 카카오맵 활성화를 확인하세요.");
   document.head.appendChild(m);
 };
+
+// 운행 요일: 0=일 1=월 … 6=토. 비어 있으면 매일
+window.DAY_NAMES = ["일", "월", "화", "수", "목", "금", "토"];
+window.daysLabel = function (days) {
+  if (!days || !days.length || days.length === 7) return "";
+  const k = [...days].sort((a, b) => a - b).join("");
+  if (k === "12345") return "평일";
+  if (k === "06") return "주말";
+  if (k === "123456") return "월~토";
+  return [...days].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7)).map(d => DAY_NAMES[d]).join("·");
+};
+window.runsToday = r => !r.days || !r.days.length || r.days.includes(new Date().getDay());
