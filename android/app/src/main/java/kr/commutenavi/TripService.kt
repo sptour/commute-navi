@@ -41,6 +41,7 @@ class TripService : Service(), LocationListener {
 
     private var trip: Trip? = null
     private var nextIdx = 1              // 다음에 도착할 정류장
+    private var atIdx = -1               // 지금 정차 중인 정류장 (없으면 -1). 떠나면 다음 정류장으로 바뀜
     private lateinit var wm: WindowManager
     private var bubble: LinearLayout? = null
     private var line1: TextView? = null
@@ -68,6 +69,7 @@ class TripService : Service(), LocationListener {
         seg = intent.getIntExtra("seg", 0).coerceIn(0, t.segments.size - 1)
         routeId = t.routeId
         nextIdx = t.segments[seg].first + 1
+        atIdx = -1
         running = true
 
         val n = notification("운행 시작: ${t.name}")
@@ -103,6 +105,12 @@ class TripService : Service(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
+        // 정차 중: 정류장에서 (도착 반경 + 30m) 넘게 벗어나면 출발로 보고 다음 정류장으로
+        if (atIdx >= 0) {
+            val s = t.stops[atIdx]
+            if (distM(loc.latitude, loc.longitude, s.lat, s.lng) > ARRIVE_M + 30) { nextIdx = atIdx + 1; atIdx = -1 }
+            update(loc); return
+        }
         val r = t.segments[seg]
         // 현재 구간에서 도착 반경 안에 들어온 가장 뒤 정류장 (정류장 하나를 놓쳐도 따라감)
         var reached = -1
@@ -111,7 +119,7 @@ class TripService : Service(), LocationListener {
             if (!s.lat.isNaN() && distM(loc.latitude, loc.longitude, s.lat, s.lng) <= ARRIVE_M) reached = i
         }
         if (reached >= 0) {
-            nextIdx = reached + 1
+            atIdx = reached
             if (reached == t.stops.size - 1) {
                 showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
                 ui.postDelayed({ finish() }, 8000)
@@ -137,14 +145,15 @@ class TripService : Service(), LocationListener {
 
     private fun update(loc: Location?) {
         val t = trip ?: return
-        val i = nextIdx.coerceAtMost(t.stops.size - 1)
+        val stopped = atIdx >= 0
+        val i = (if (stopped) atIdx else nextIdx).coerceAtMost(t.stops.size - 1)
         val s = t.stops[i]
-        val dist = if (loc != null && !s.lat.isNaN()) distM(loc.latitude, loc.longitude, s.lat, s.lng) else -1.0
+        val dist = if (!stopped && loc != null && !s.lat.isNaN()) distM(loc.latitude, loc.longitude, s.lat, s.lng) else -1.0
         val d = when { dist < 0 -> ""; dist >= 1000 -> " · %.1fkm".format(dist / 1000); else -> " · ${dist.toInt()}m" }
-        line1?.text = "다음 ${i + 1}. ${s.name}"
+        line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
         line2?.text = "${if (s.time.isNotBlank()) "출발 ${s.time}" else ""}$d  (${seg + 1}/${t.segments.size}구간)"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(1, notification("다음 ${s.name} ${s.time}"))
+            .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
     }
 
     // ===== 내비 위 작은 창 =====
