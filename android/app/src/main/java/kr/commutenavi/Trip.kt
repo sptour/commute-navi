@@ -30,10 +30,13 @@ class Trip(json: String) {
         maxVia = o.optInt("maxVia", 5)
         val h = o.optJSONObject("hint")
         hintOn = h?.optBoolean("on", true) ?: true
-        hintX = h?.optDouble("x", 75.0) ?: 75.0
-        hintY = h?.optDouble("y", 93.0) ?: 93.0
-        hintW = h?.optDouble("w", 46.0) ?: 46.0
-        hintH = h?.optDouble("h", 8.0) ?: 8.0
+        // 예전 기본값(75, 93, 46, 8)은 버튼 오른쪽 아래로 치우쳐서, 저장돼 있어도 새 기본값으로 바꿔 씀
+        val old = h != null && h.optDouble("x") == 75.0 && h.optDouble("y") == 93.0 && h.optDouble("w") == 46.0 && h.optDouble("h") == 8.0
+        val hh = if (old) null else h
+        hintX = hh?.optDouble("x", HINT_X) ?: HINT_X
+        hintY = hh?.optDouble("y", HINT_Y) ?: HINT_Y
+        hintW = hh?.optDouble("w", HINT_W) ?: HINT_W
+        hintH = hh?.optDouble("h", HINT_H) ?: HINT_H
         val segs = mutableListOf<IntRange>()
         var i = 0
         while (i < stops.size - 1) {
@@ -68,6 +71,12 @@ class Trip(json: String) {
 
     fun segOf(stopIdx: Int): Int = segments.indexOfFirst { stopIdx > it.first && stopIdx <= it.last }.coerceAtLeast(0)
 }
+
+// 카카오맵 길찾기 화면 아래 파란 [안내 시작] 버튼 자리 (화면 전체 대비 %, 2026-12-21 기사 폰 영상에서 잼)
+const val HINT_X = 50.0
+const val HINT_Y = 90.0
+const val HINT_W = 88.0
+const val HINT_H = 6.0
 
 fun distM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
     val r = Math.PI / 180

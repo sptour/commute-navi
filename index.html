@@ -104,7 +104,8 @@ function renderList() {
     <div class="route-name">${esc(ME ? ME.name : "")}님</div>`;
   $("logoutBtn").onclick = async () => { if (confirm("로그아웃할까요?")) { await logout(); location.hash = ""; showLogin(); } };
   // 차종이 정해진 기사는 자기 차종 노선만 (노선 차종이 비어 있으면 모두에게 보임). 관리자는 전부
-  const byVeh = ROUTES.filter(r => ME.role === "admin" || !ME.vehicle || !r.vehicle || r.vehicle === ME.vehicle);
+  // 폐지 노선은 아무에게도 안 보임 (관리 화면에서 [다시 운행]으로 되살림)
+  const byVeh = ROUTES.filter(r => !r.retired && (ME.role === "admin" || !ME.vehicle || !r.vehicle || r.vehicle === ME.vehicle));
   // 오늘 요일에 운행하는 노선만 (전체 보기를 누르면 다 보임)
   const mine = SHOW_ALL ? byVeh : byVeh.filter(runsToday);
   const hidden = byVeh.length - mine.length;
@@ -127,7 +128,7 @@ function renderList() {
 
 // ===== 노선 화면 =====
 function openRoute(id) {
-  ROUTE = ROUTES.find(r => r.id === id);
+  ROUTE = ROUTES.find(r => r.id === id && !r.retired);
   if (!ROUTE) { location.hash = ""; return; }
   segs = splitSegments(ROUTE.stops, APP.MAX_VIA);
   stateKey = "seg:" + ROUTE.id + ":" + new Date().toLocaleDateString("ko-KR"); // 날짜가 바뀌면 1구간부터

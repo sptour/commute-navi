@@ -13,6 +13,9 @@
   .top .logo i { font-style:normal; width:30px; height:30px; border-radius:8px; background:#2563eb; display:flex; align-items:center; justify-content:center; }
   .top button:not(.pri) { background:rgba(255,255,255,.1); color:#fff; border-color:rgba(255,255,255,.25); }
   .top button.dan { color:#fde68a; }
+  .top button#add { background:#FACC15; color:#7f1d1d; border:2px solid #fff; font-weight:800; font-size:15px; box-shadow:0 1px 4px rgba(0,0,0,.35); }
+  .top button#add:hover { background:#fde047; }
+  .retired-note { display:none; padding:6px 10px; background:#fee2e2; color:#991b1b; font-weight:700; font-size:13px; border-bottom:1px solid #fecaca; }
   #side { background:#fff; }
   body { margin:0; font-family:-apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; font-size:15px; color:#1b1f24; }
   .bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px; background:#f3f4f6; border-bottom:1px solid #d6d9de; }
@@ -54,6 +57,7 @@
   <span id="rdays" title="운행 요일 (하나도 안 고르면 매일)" style="display:flex;gap:2px;align-items:center"></span>
   <button id="copy" title="이 노선을 복사해 다른 요일용으로">⧉ 노선 복사</button>
   <datalist id="vehList"><option value="25인승"><option value="28인승"><option value="45인승"></datalist>
+  <button id="retire" title="입찰 등으로 지금은 안 하는 노선을 지우지 않고 따로 보관 (기사 화면에 안 보임)">🗄 폐지로 빼기</button>
   <button id="del" class="dan">노선 삭제</button>
   <span style="flex:1"></span>
   <button id="save" class="pri">노선 저장</button>
@@ -74,6 +78,7 @@
       <b style="font-size:13px">📢 공지사항</b> <small style="color:#777">(기사 화면 맨 위에 보입니다. 출발지 주소, 유의사항 등)</small>
       <textarea id="rnotice" rows="4" style="width:100%;margin-top:4px;padding:6px;border:1px solid #c3c8cf;border-radius:6px;font-size:14px;font-family:inherit" placeholder="예) 출발지: 김포시 구래동 ○○ 이마트 앞 버스정류장&#10;- 06:05까지 도착 대기&#10;- 장기사거리 정류장은 공사 중이라 10m 앞에 정차"></textarea>
     </div>
+    <div id="retiredNote" class="retired-note">🗄 폐지 노선입니다. 기사 화면에 보이지 않습니다. 다시 운행하려면 위 [↩ 다시 운행]을 누르고 저장하세요.</div>
     <div id="msg"></div>
     <div id="results"></div>
     <div id="list"></div>
@@ -139,12 +144,23 @@ function touch() { dirty = true; msg("저장하지 않은 변경이 있습니다
 window.onbeforeunload = () => dirty ? "저장하지 않은 변경이 있습니다." : undefined;
 
 function fillSelect() {
-  $("sel").innerHTML = ROUTES.map((r, i) => `<option value="${i}">${i + 1}. ${esc(r.departure)} ${esc(r.name)}${r.vehicle ? ` [${esc(r.vehicle)}]` : ""}${daysLabel(r.days) ? ` (${esc(daysLabel(r.days))})` : ""}</option>`).join("");
+  const opt = (r, i, n) => `<option value="${i}">${n}. ${esc(r.departure)} ${esc(r.name)}${r.vehicle ? ` [${esc(r.vehicle)}]` : ""}${daysLabel(r.days) ? ` (${esc(daysLabel(r.days))})` : ""}</option>`;
+  const live = [], old = [];
+  ROUTES.forEach((r, i) => (r.retired ? old : live).push([r, i]));
+  $("sel").innerHTML = live.map(([r, i], k) => opt(r, i, k + 1)).join("") +
+    (old.length ? `<optgroup label="── 폐지 노선 (${old.length}개) ──">${old.map(([r, i], k) => opt(r, i, "폐지 " + (k + 1))).join("")}</optgroup>` : "");
   if (R) $("sel").value = ROUTES.indexOf(R);
+  showRetired();
+}
+function showRetired() {
+  const ret = !!(R && R.retired);
+  $("retire").textContent = ret ? "↩ 다시 운행" : "🗄 폐지로 빼기";
+  $("retire").title = ret ? "폐지 노선을 다시 운행 노선으로 (기사 화면에 다시 보임)" : "입찰 등으로 지금은 안 하는 노선을 지우지 않고 따로 보관 (기사 화면에 안 보임)";
+  $("retiredNote").style.display = ret ? "block" : "none";
 }
 function pick(i) {
   R = ROUTES[i] || null; selIdx = -1; $("results").innerHTML = "";
-  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : ""; $("rveh").value = R ? (R.vehicle || "") : ""; renderDays();
+  $("rname").value = R ? R.name : ""; $("rdep").value = R ? R.departure : ""; $("rnotice").value = R ? (R.notice || "") : ""; $("rveh").value = R ? (R.vehicle || "") : ""; renderDays(); showRetired();
   if (R && window.kakao && kakao.maps && kakao.maps.services) geocodeStops(R.stops, () => { draw(true); });
   draw(true);
 }
@@ -279,6 +295,15 @@ $("add").onclick = () => {
   ROUTES.push(R); fillSelect(); pick(ROUTES.length - 1); touch();
   msg("지도를 클릭하거나 검색해서 정류장을 순서대로 추가하세요.");
 };
+$("retire").onclick = () => {
+  if (!R) return;
+  if (R.retired) { delete R.retired; msg(`'${R.name}' 노선을 다시 운행 노선으로 옮겼습니다. 저장을 눌러야 기사 화면에 보입니다.`, true); }
+  else {
+    if (!confirm(`'${R.name}' 노선을 폐지 노선으로 뺄까요?\n지워지지 않고 목록 맨 아래 '폐지 노선'에 보관되며, 기사 화면에는 안 보입니다.\n나중에 [↩ 다시 운행]으로 되살릴 수 있습니다.`)) return;
+    R.retired = true; msg(`'${R.name}' 노선을 폐지 노선으로 뺐습니다. 저장을 눌러야 반영됩니다.`, true);
+  }
+  dirty = true; fillSelect();
+};
 $("del").onclick = () => {
   if (!R || !confirm(`'${R.name}' 노선을 지울까요? 저장을 눌러야 반영됩니다.`)) return;
   removed.push(R.id); ROUTES.splice(ROUTES.indexOf(R), 1); fillSelect(); pick(0); touch();
@@ -286,7 +311,7 @@ $("del").onclick = () => {
 
 let removed = [];
 function cleanRoutes() {
-  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), vehicle: (r.vehicle || "").trim(), days: r.days || [], order: k,
+  return ROUTES.map((r, k) => ({ id: r.id, name: r.name, departure: r.departure, notice: (r.notice || "").trim(), vehicle: (r.vehicle || "").trim(), days: r.days || [], retired: !!r.retired, order: k,
     stops: r.stops.map(s => { const o = { name: s.name, time: s.time || "" }; if (s.lat) { o.lat = +(+s.lat).toFixed(6); o.lng = +(+s.lng).toFixed(6); } return o; }) }));
 }
 function checkBeforeSave() {
@@ -344,7 +369,7 @@ $("staffBtn").onclick = () => { $("staff").style.display = "flex"; smsg(""); ren
 $("staffClose").onclick = () => { $("staff").style.display = "none"; };
 
 // ===== 앱 설정: [안내 시작] 버튼 자리 깜빡이는 네모 =====
-const HINT_DEF = { on: true, x: 75, y: 93, w: 46, h: 8 };
+const HINT_DEF = { on: true, x: 50, y: 90, w: 88, h: 6 };   // 카카오맵 [안내 시작] 파란 버튼 자리 (2026-12-21 기사 폰 영상 기준)
 const hv = id => Number($(id).value);
 function hintPrev() {
   const p = $("hPrev"), w = hv("hW"), h = hv("hH");
@@ -353,7 +378,9 @@ function hintPrev() {
 ["hOn", "hX", "hY", "hW", "hH"].forEach(id => $(id).oninput = hintPrev);
 $("setBtn").onclick = async () => {
   $("sets").style.display = "flex"; $("hmsg").textContent = "불러오는 중…";
-  const h = { ...HINT_DEF, ...((await FB.loadAppSettings()).hint || {}) };
+  let saved = (await FB.loadAppSettings()).hint || {};
+  if (saved.x === 75 && saved.y === 93 && saved.w === 46 && saved.h === 8) saved = { on: saved.on };   // 예전 기본값은 새 기본값으로
+  const h = { ...HINT_DEF, ...saved };
   $("hOn").checked = h.on !== false; $("hX").value = h.x; $("hY").value = h.y; $("hW").value = h.w; $("hH").value = h.h;
   $("hmsg").textContent = ""; hintPrev();
 };

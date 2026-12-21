@@ -35,6 +35,8 @@ class TripService : Service(), LocationListener {
         const val ARRIVE_M = 150.0      // 정류장 도착으로 보는 거리
         const val LEG_END_M = 300.0     // 구간 끝 정류장은 넓게 (위치가 조금 어긋나도 다음 구간을 놓치지 않게)
         const val CH = "trip"
+        const val OPEN_DELAY_MS = 800L          // 구간 도착 후 카카오맵을 다시 열 때까지
+        const val GUIDE_AFTER_OPEN_MS = 4500L   // 카카오맵 로딩 화면이 지나 길찾기 화면이 나온 뒤 안내를 띄움
         @Volatile var running = false
         @Volatile var routeId = ""
         @Volatile var seg = 0
@@ -64,6 +66,7 @@ class TripService : Service(), LocationListener {
     private var guideAnchor: Location? = null
     private var guideOpen = false
     private var hintAnim: android.animation.ObjectAnimator? = null
+    private var pendingGuide: Runnable? = null   // 카카오맵이 뜬 뒤에 띄울 안내
     private val ui = Handler(Looper.getMainLooper())
     // 위치가 한동안 안 들어와도 작은 창의 GPS 상태를 새로 고침
     private val tick = object : Runnable {
@@ -101,8 +104,9 @@ class TripService : Service(), LocationListener {
         showBubble()
         update(null)
         ui.removeCallbacks(tick); ui.postDelayed(tick, 10_000)
-        openRoute(seg)
-        showGuide("${t.name}\n${seg + 1}구간 안내")
+        // 기사가 직접 노선을 눌러 시작했으므로 1구간은 빨간 안내·깜빡이 없이 카카오맵만 엶
+        if (seg == 0) { cancelPendingGuide(); hideGuide(); openRoute(seg) }
+        else openThenGuide(t.kakaoMapUri(seg), "${t.name}\n${seg + 1}구간 안내")
         return START_STICKY
     }
 
@@ -201,9 +205,8 @@ class TripService : Service(), LocationListener {
             val from = legEnd
             legEnd = minOf(from + t.maxVia + 1, t.stops.size - 1)
             seg += 1
-            showGuide("구간 도착\n${seg + 1}구간 안내")
             val s0 = t.stops[from]
-            ui.postDelayed({ openUri(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd)) }, 2500)
+            openThenGuide(t.kakaoMapUri(s0.lat, s0.lng, from + 1, legEnd), "구간 도착\n${seg + 1}구간 안내")
         }
         update(loc)
         return false
@@ -260,9 +263,19 @@ class TripService : Service(), LocationListener {
         }
         if (loc == null) { Toast.makeText(this, "현재 위치를 아직 못 찾았습니다. 잠시 후 다시 눌러 주세요.", Toast.LENGTH_LONG).show(); return }
         legEnd = minOf(from + t.maxVia, t.stops.size - 1)   // 지금 위치가 출발점이라 경유지 maxVia개 + 목적지
-        showGuide("${from + 1}번 정류장부터\n다시 안내")
-        ui.postDelayed({ openUri(t.kakaoMapUri(loc.latitude, loc.longitude, from, legEnd)) }, 1500)
+        openThenGuide(t.kakaoMapUri(loc.latitude, loc.longitude, from, legEnd), "${from + 1}번 정류장부터\n다시 안내")
     }
+
+    /** 카카오맵을 먼저 다시 열고, 첫 화면(로딩)이 지나 길찾기 화면이 나온 뒤에 빨간 안내·깜빡이를 띄움 */
+    private fun openThenGuide(uri: android.net.Uri, title: String) {
+        cancelPendingGuide(); hideGuide()
+        ui.postDelayed({ if (running) openUri(uri) }, OPEN_DELAY_MS)
+        val r = Runnable { pendingGuide = null; if (running) showGuide(title) }
+        pendingGuide = r
+        ui.postDelayed(r, OPEN_DELAY_MS + GUIDE_AFTER_OPEN_MS)
+    }
+
+    private fun cancelPendingGuide() { pendingGuide?.let { ui.removeCallbacks(it) }; pendingGuide = null }
 
     private fun openUri(uri: android.net.Uri) {
         try {
@@ -433,6 +446,7 @@ class TripService : Service(), LocationListener {
     private fun finish() {
         running = false
         ui.removeCallbacks(tick)
+        cancelPendingGuide()
         hideGuideViews(); guideOpen = false
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
