@@ -27,6 +27,11 @@ service cloud.firestore {
       allow read: if admin() || (active() && mySession());
       allow write: if admin();
     }
+    // 대차 기사용 임시 링크: 링크(긴 무작위 토큰)를 아는 사람은 기한까지 그 노선 하나만 보기. 목록 보기·수정은 관리자만
+    match /shares/{token} {
+      allow get: if resource.data.expiresAt > request.time || admin();
+      allow list, write: if admin();
+    }
     // 직원 정보: 본인과 관리자만 보기, 관리자만 수정
     match /users/{uid} {
       allow read: if (request.auth != null && request.auth.uid == uid) || admin();
