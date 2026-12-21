@@ -15,6 +15,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="kakaomap" />
         </intent>
+        <!-- 일찍 출발 음성 안내 (폰의 TTS 엔진) -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
