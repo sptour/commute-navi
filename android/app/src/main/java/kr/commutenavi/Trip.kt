@@ -16,6 +16,9 @@ class Trip(json: String) {
     // 카카오맵 [안내 시작] 버튼 자리에 깜빡이는 빨간 네모 (관리 화면 "앱 설정"에서 정함, 화면 크기 대비 %)
     val hintOn: Boolean
     val hintX: Double; val hintY: Double; val hintW: Double; val hintH: Double
+    // 일찍 출발 음성 안내 (관리 화면 "앱 설정"). 음량 0~100
+    val voiceOn: Boolean
+    val voiceVol: Int
 
     init {
         val o = JSONObject(json)
@@ -37,6 +40,9 @@ class Trip(json: String) {
         hintY = hh?.optDouble("y", HINT_Y) ?: HINT_Y
         hintW = hh?.optDouble("w", HINT_W) ?: HINT_W
         hintH = hh?.optDouble("h", HINT_H) ?: HINT_H
+        val v = o.optJSONObject("voice")
+        voiceOn = v?.optBoolean("on", true) ?: true
+        voiceVol = (v?.optInt("vol", VOICE_VOL) ?: VOICE_VOL).coerceIn(0, 100)
         val segs = mutableListOf<IntRange>()
         var i = 0
         while (i < stops.size - 1) {
@@ -77,6 +83,7 @@ const val HINT_X = 50.0
 const val HINT_Y = 90.0
 const val HINT_W = 88.0
 const val HINT_H = 6.0
+const val VOICE_VOL = 70
 
 fun distM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
     val r = Math.PI / 180

@@ -10,6 +10,11 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.*
@@ -67,6 +72,12 @@ class TripService : Service(), LocationListener {
     private var guideOpen = false
     private var hintAnim: android.animation.ObjectAnimator? = null
     private var pendingGuide: Runnable? = null   // 카카오맵이 뜬 뒤에 띄울 안내
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var focusReq: AudioFocusRequest? = null
+    private val speechAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val ui = Handler(Looper.getMainLooper())
     // 위치가 한동안 안 들어와도 작은 창의 GPS 상태를 새로 고침
     private val tick = object : Runnable {
@@ -80,6 +91,46 @@ class TripService : Service(), LocationListener {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CH, "운행 안내", NotificationManager.IMPORTANCE_LOW))
+        tts = TextToSpeech(this) init@{ st ->
+            val t = tts ?: return@init
+            if (st != TextToSpeech.SUCCESS) return@init
+            val r = t.setLanguage(java.util.Locale.KOREAN)
+            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+            t.setAudioAttributes(speechAttrs)
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { releaseFocus() }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { releaseFocus() }
+                override fun onError(id: String?, code: Int) { releaseFocus() }
+            })
+        }
+    }
+
+    /** 일찍 출발 음성: 한 번만, 짧게. 말하는 동안 카카오맵 소리는 잠깐 작아짐(덕킹) */
+    private fun speakEarly(time: String) {
+        val t = trip ?: return
+        val engine = tts ?: return
+        if (!t.voiceOn || t.voiceVol <= 0 || !ttsReady) return
+        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(time.trim()) ?: return
+        val c = java.util.Calendar.getInstance()
+        val now = c.timeInMillis
+        c.set(java.util.Calendar.HOUR_OF_DAY, m.groupValues[1].toInt()); c.set(java.util.Calendar.MINUTE, m.groupValues[2].toInt())
+        c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+        val min = Math.ceil((c.timeInMillis - now) / 60_000.0).toInt().coerceAtLeast(1)
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        releaseFocus()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(speechAttrs).build()
+        focusReq = req
+        am.requestAudioFocus(req)
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, t.voiceVol / 100f) }
+        engine.speak("출발 시간 ${min}분 전입니다", TextToSpeech.QUEUE_FLUSH, params, "early")
+    }
+
+    private fun releaseFocus() {
+        val r = focusReq ?: return
+        focusReq = null
+        (getSystemService(AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(r)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -226,6 +277,7 @@ class TripService : Service(), LocationListener {
     /** 화면 전체 빨간 깜빡임 4초 (터치는 그대로 됨) */
     private fun flashEarly(time: String) {
         ui.post {
+            speakEarly(time)
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "⚠ 출발시간($time) 전입니다", Toast.LENGTH_LONG).show(); return@post }
             val dp = resources.displayMetrics.density
             val frame = android.widget.FrameLayout(this).apply {
@@ -458,6 +510,8 @@ class TripService : Service(), LocationListener {
 
     override fun onDestroy() {
         if (running) finish()
+        releaseFocus()
+        tts?.shutdown(); tts = null
         super.onDestroy()
     }
 

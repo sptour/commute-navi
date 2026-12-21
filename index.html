@@ -187,7 +187,7 @@ function launch(seg) {
     if (!NaviApp.canOverlay() && confirm("내비 위에 다음 정류장을 띄우려면 '다른 앱 위에 표시' 권한이 필요합니다.\n설정 화면으로 갈까요?")) { NaviApp.openOverlaySettings(); return; }
     const all = ROUTE.stops.filter(s => s.lat);
     if (all.length !== ROUTE.stops.length) { alert("위치가 없는 정류장이 있어 자동 안내를 시작할 수 없습니다. 노선 관리에서 위치를 지정해 주세요."); return; }
-    NaviApp.startTrip(JSON.stringify({ id: ROUTE.id, name: ROUTE.name, departure: ROUTE.departure, maxVia: APP.MAX_VIA, hint: SETTINGS.hint || null,
+    NaviApp.startTrip(JSON.stringify({ id: ROUTE.id, name: ROUTE.name, departure: ROUTE.departure, maxVia: APP.MAX_VIA, hint: SETTINGS.hint || null, voice: SETTINGS.voice || null,
       stops: ROUTE.stops.map(s => ({ name: s.name, time: s.time || "", lat: s.lat, lng: s.lng })) }), cur);
     return;
   }
