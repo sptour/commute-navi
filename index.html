@@ -79,7 +79,7 @@
   <button class="next" id="popNo">닫기</button></div></div>
 <script src="config.js"></script>
 <script type="module">
-import { login, logout, myProfile, whenAuthReady, loadRoutes, watchSession, loadAppSettings } from "./fb.js";
+import { login, logout, myProfile, whenAuthReady, loadRoutes, watchSession, loadAppSettings, loadShare } from "./fb.js";
 let ROUTES = [], ROUTE = null, segs = [], cur = 0, stateKey = "", SETTINGS = {};
 const $ = id => document.getElementById(id);
 window.onerror = (m, src, line) => diag("오류: " + m + " (" + (src||"").split("/").pop() + ":" + line + ")");
@@ -133,12 +133,13 @@ function openRoute(id) {
   segs = splitSegments(ROUTE.stops, APP.MAX_VIA);
   stateKey = "seg:" + ROUTE.id + ":" + new Date().toLocaleDateString("ko-KR"); // 날짜가 바뀌면 1구간부터
   cur = Math.min(Number(localStorage.getItem(stateKey) || 0), segs.length - 1);
-  $("hdr").innerHTML = `<div class="route-name"><a href="#">←</a><span>${esc(ROUTE.name)}</span><button class="small" id="reset">처음부터</button></div>
+  $("hdr").innerHTML = `<div class="route-name">${SHARE ? "" : `<a href="#">←</a>`}<span>${esc(ROUTE.name)}</span><button class="small" id="reset">처음부터</button></div>
     <div class="dep"><span class="dep-time">출발 ${esc(ROUTE.departure)}</span><span class="dep-left" id="depLeft"></span></div>`;
   $("reset").onclick = () => { if (confirm("1구간부터 다시 시작할까요?")) setCur(0); };
   $("note").innerHTML = `노선을 경유지 최대 ${APP.MAX_VIA}개씩 구간으로 나눴습니다.
     구간 도착 후 이 화면으로 돌아오면, 끝 정류장 근처(${APP.ARRIVE_RADIUS_M}m)일 때 자동으로 다음 구간으로 넘어갑니다.
-    다른 구간을 누르면 그 구간으로 바로 갈 수 있습니다. 속도카메라·음성안내는 카카오맵/카카오내비 길안내가 해 줍니다.`;
+    다른 구간을 누르면 그 구간으로 바로 갈 수 있습니다. 속도카메라·음성안내는 카카오맵/카카오내비 길안내가 해 줍니다.`
+    + (SHARE ? `<br><b>임시 안내 링크입니다. ${esc(untilText(SHARE.until))}까지 열립니다.</b> 카카오맵 앱이 폰에 있어야 길안내가 됩니다.` : "");
   render(); tick();
   if (window.kakao && kakao.maps && kakao.maps.services) geocodeStops(ROUTE.stops, render);
   checkArrival();
@@ -242,6 +243,7 @@ function tick() {
 }
 setInterval(tick, 15000);
 
+function untilText(d) { return `${d.getMonth() + 1}월 ${d.getDate()}일 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }
 function route() { if (!ME) return; const id = decodeURIComponent(location.hash.slice(1)); id ? openRoute(id) : renderList(); }
 window.addEventListener("hashchange", route);
 
@@ -271,7 +273,25 @@ async function start() {
   loadAppSettings().then(s => { SETTINGS = s; });
   route();
 }
+// 대차 기사용 임시 링크 (…/?s=토큰): 로그인 없이 그 노선 하나만
+const SHARE_TOKEN = new URLSearchParams(location.search).get("s");
+let SHARE = null;
+async function startShare() {
+  $("hdr").innerHTML = `<div class="dep"><span class="dep-time" style="font-size:26px">노선 안내</span></div>`;
+  $("main").innerHTML = "<p>노선을 불러오는 중…</p>";
+  SHARE = await loadShare(SHARE_TOKEN);
+  if (!SHARE) {
+    $("main").innerHTML = `<div class="notice"><b>📢 안내</b>기한이 지났거나 사용이 끝난 링크입니다.\n신평관광 사무실에 새 링크를 요청해 주세요.</div>`;
+    return;
+  }
+  ROUTES = [SHARE];
+  openRoute(SHARE.id);
+  // 링크를 연 채로 기한이 지나면 화면을 막음
+  setInterval(() => { if (new Date() > SHARE.until) { ROUTE = null; $("hdr").innerHTML = ""; $("note").innerHTML = "";
+    $("main").innerHTML = `<div class="notice"><b>📢 안내</b>링크 사용 기한이 지났습니다.</div>`; } }, 60000);
+}
 (async () => {
+  if (SHARE_TOKEN) return startShare();
   const u = await whenAuthReady();
   if (!u) return showLogin();
   try { ME = await myProfile(); await start(); } catch (e) { showLogin(e.message); }

@@ -57,6 +57,7 @@
   <span id="rdays" title="운행 요일 (하나도 안 고르면 매일)" style="display:flex;gap:2px;align-items:center"></span>
   <button id="copy" title="이 노선을 복사해 다른 요일용으로">⧉ 노선 복사</button>
   <datalist id="vehList"><option value="25인승"><option value="28인승"><option value="45인승"></datalist>
+  <button id="shareBtn" title="대차(다른 회사 차량) 기사님께 이 노선만 로그인 없이 보여 주는 링크">🔗 임시 링크</button>
   <button id="retire" title="입찰 등으로 지금은 안 하는 노선을 지우지 않고 따로 보관 (기사 화면에 안 보임)">🗄 폐지로 빼기</button>
   <button id="del" class="dan">노선 삭제</button>
   <span style="flex:1"></span>
@@ -135,6 +136,25 @@
       </div>
     </div>
     <div id="hmsg" style="font-size:13px;min-height:18px;margin-top:8px"></div>
+  </div>
+</div>
+<div id="share" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;display:none;align-items:flex-start;justify-content:center;overflow:auto">
+  <div style="background:#fff;margin:40px 10px;padding:16px;border-radius:10px;width:100%;max-width:560px">
+    <div style="display:flex;align-items:center"><h3 style="margin:0">🔗 대차 기사용 임시 링크</h3><span style="flex:1"></span><button id="shareClose">닫기</button></div>
+    <p style="color:#555;font-size:13px;line-height:1.6"><b id="shName"></b> 노선 하나만 <b>로그인 없이</b> 볼 수 있는 링크를 만듭니다. 카톡으로 보내면 받은 기사님은 앱 설치 없이 폰 인터넷 화면에서 구간별로 카카오맵 안내를 받습니다.
+      기한이 지나면 자동으로 막히고, 그 전에 막으려면 아래 목록에서 <b>[끊기]</b>를 누르세요.<br>
+      ※ 링크는 <b>만든 순간의 노선</b>을 보여 줍니다. 노선을 고쳤으면 저장한 뒤 새로 만들어 주세요.</p>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px;background:#f3f4f6;border-radius:8px">
+      <label for="shUntil">기한</label>
+      <select id="shUntil" style="padding:7px"><option value="0">오늘 밤 12시까지</option><option value="1">내일 밤 12시까지</option><option value="2">모레 밤 12시까지</option><option value="6">7일 동안</option></select>
+      <button id="shMake" class="pri">링크 만들기</button>
+    </div>
+    <div id="shOut" style="display:none;margin-top:10px;padding:10px;border:2px solid #2563eb;border-radius:8px;background:#eff6ff">
+      <input id="shUrl" readonly style="width:100%;padding:8px;font-size:14px;border:1px solid #bfdbfe;border-radius:6px">
+      <button id="shCopy" class="pri" style="margin-top:6px">📋 복사 (카톡에 붙여 넣기)</button>
+    </div>
+    <div id="shMsg" style="font-size:13px;min-height:18px;margin:8px 0"></div>
+    <table style="width:100%;border-collapse:collapse;font-size:14px" id="shTbl"></table>
   </div>
 </div>
 <script src="config.js"></script>
@@ -400,6 +420,55 @@ $("hSave").onclick = async () => {
   const voice = { on: $("vOn").checked, vol: Number($("vVol").value) };
   try { await FB.saveAppSettings({ hint, voice }); $("hmsg").textContent = "저장했습니다. 기사가 다음에 운행을 시작할 때부터 적용됩니다."; $("hmsg").style.color = "#15803d"; }
   catch (e) { $("hmsg").textContent = "저장 실패: Firebase 규칙을 새로 붙여 넣었는지 확인해 주세요. (" + e.message + ")"; $("hmsg").style.color = "#b91c1c"; }
+};
+
+// ===== 대차 기사용 임시 링크 =====
+const shMsg = (t, err) => { $("shMsg").textContent = t; $("shMsg").style.color = err ? "#b91c1c" : "#15803d"; };
+const shareUrl = t => new URL("./?s=" + t, location.href).href;
+const fmtD = d => `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+async function renderShares() {
+  let list = [];
+  try { list = await FB.listShares(R.id); }
+  catch (e) { shMsg("링크 목록을 못 읽었습니다. Firebase 규칙을 새로 붙여 넣었는지 확인해 주세요. (" + e.message + ")", true); }
+  const now = new Date();
+  $("shTbl").innerHTML = list.length ? `<tr style="text-align:left;border-bottom:2px solid #ddd"><th>만든 때</th><th>기한</th><th>상태</th><th></th></tr>` +
+    list.map(x => `<tr style="border-bottom:1px solid #eee;${x.until > now ? "" : "color:#999"}" data-t="${esc(x.token)}">
+      <td style="padding:6px 0">${x.createdAt?.toDate ? fmtD(x.createdAt.toDate()) : "-"}</td><td>${fmtD(x.until)}까지</td>
+      <td>${x.until > now ? "<b style='color:#15803d'>열림</b>" : "끝남"}</td>
+      <td style="text-align:right;white-space:nowrap">${x.until > now ? `<button data-a="copy">복사</button> ` : ""}<button data-a="rm" class="dan">${x.until > now ? "끊기" : "지우기"}</button></td></tr>`).join("")
+    : `<tr><td style="color:#777;padding:6px 0">이 노선으로 만든 링크가 없습니다.</td></tr>`;
+}
+$("shareBtn").onclick = () => {
+  if (!R) return;
+  if (!R.stops.length || R.stops.some(s => !s.lat)) { msg("위치가 없는 정류장이 있어 링크를 만들 수 없습니다. 위치를 정하고 저장해 주세요.", true); return; }
+  if (dirty && !confirm("저장하지 않은 변경이 있습니다.\n링크에는 지금 화면의 노선이 들어갑니다. 계속할까요?\n(노선 자체도 저장하려면 [노선 저장]을 눌러 주세요.)")) return;
+  $("shName").textContent = `'${R.name}'`; $("shOut").style.display = "none"; shMsg("");
+  $("share").style.display = "flex"; renderShares();
+};
+$("shareClose").onclick = () => { $("share").style.display = "none"; };
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) { $("shUrl").value = t; $("shUrl").select(); return document.execCommand && document.execCommand("copy"); }
+}
+$("shMake").onclick = async () => {
+  const until = new Date(); until.setDate(until.getDate() + Number($("shUntil").value)); until.setHours(23, 59, 59, 0);
+  try {
+    shMsg("만드는 중…");
+    const t = await FB.createShare(cleanRoutes()[ROUTES.indexOf(R)], until);
+    $("shUrl").value = shareUrl(t); $("shOut").style.display = "block";
+    const ok = await copyText($("shUrl").value);
+    shMsg(`${fmtD(until)}까지 열리는 링크를 만들었습니다.${ok ? " 복사해 두었으니 카톡에 붙여 넣으세요." : ""}`);
+    renderShares();
+  } catch (e) { shMsg("만들기 실패: Firebase 규칙을 새로 붙여 넣었는지 확인해 주세요. (" + e.message + ")", true); }
+};
+$("shCopy").onclick = async () => { shMsg(await copyText($("shUrl").value) ? "복사했습니다. 카톡에 붙여 넣으세요." : "위 칸을 길게 눌러 복사해 주세요.", false); };
+$("shTbl").onclick = async e => {
+  const a = e.target.dataset.a, t = e.target.closest("tr")?.dataset.t; if (!a || !t) return;
+  if (a === "copy") { shMsg(await copyText(shareUrl(t)) ? "복사했습니다. 카톡에 붙여 넣으세요." : shareUrl(t)); return; }
+  if (a === "rm") {
+    if (!confirm("이 링크를 끊을까요? 받은 기사님은 바로 노선을 볼 수 없게 됩니다.")) return;
+    try { await FB.deleteShare(t); shMsg("링크를 끊었습니다."); renderShares(); } catch (er) { shMsg(er.message, true); }
+  }
 };
 
 // ===== 관리자 로그인 / 최초 관리자 만들기 =====

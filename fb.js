@@ -2,7 +2,7 @@
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword,
          browserLocalPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, writeBatch, serverTimestamp, onSnapshot }
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, writeBatch, serverTimestamp, onSnapshot, Timestamp, query, where }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const firebaseConfig = {
@@ -104,6 +104,40 @@ export async function saveRoutes(routes, removedIds) {
   routes.forEach(r => { const { id, ...rest } = r; b.set(doc(db, "routes", id), { ...rest, updatedAt: serverTimestamp() }); });
   (removedIds || []).forEach(id => b.delete(doc(db, "routes", id)));
   await b.commit();
+}
+
+// ===== 대차 기사용 임시 링크 =====
+// shares/{토큰}에 그 순간의 노선을 복사해 둠. 링크를 아는 사람은 로그인 없이 기한까지만 볼 수 있음 (보안 규칙에서 막음)
+function newToken() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+/** 관리자: 노선 하나의 임시 링크 토큰 만들기. until은 Date (이 시각까지 열림) */
+export async function createShare(route, until) {
+  const token = newToken();
+  await setDoc(doc(db, "shares", token), {
+    routeId: route.id, name: route.name, departure: route.departure, notice: route.notice || "",
+    stops: route.stops.map(s => { const o = { name: s.name, time: s.time || "" }; if (s.lat) { o.lat = +s.lat; o.lng = +s.lng; } return o; }),
+    expiresAt: Timestamp.fromDate(until), createdAt: serverTimestamp(), by: auth.currentUser ? auth.currentUser.uid : ""
+  });
+  return token;
+}
+/** 관리자: 이 노선의 임시 링크 목록 (기한 지난 것 포함) */
+export async function listShares(routeId) {
+  const snap = await getDocs(query(collection(db, "shares"), where("routeId", "==", routeId)));
+  return snap.docs.map(d => ({ token: d.id, ...d.data(), until: d.data().expiresAt.toDate() }))
+    .sort((a, b) => b.until - a.until);
+}
+export const deleteShare = token => deleteDoc(doc(db, "shares", token));
+/** 누구나: 링크로 노선 열기. 기한이 지났거나 끊긴 링크면 null */
+export async function loadShare(token) {
+  try {
+    const s = await getDoc(doc(db, "shares", token));
+    if (!s.exists()) return null;
+    const d = s.data(), until = d.expiresAt.toDate();
+    if (until < new Date()) return null;
+    return { id: "share-" + token.slice(0, 8), name: d.name, departure: d.departure, notice: d.notice, stops: d.stops, until };
+  } catch (e) { return null; } // 기한 지나면 보안 규칙이 막음
 }
 
 // ===== 직원 (관리자 전용) =====
