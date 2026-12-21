@@ -143,7 +143,8 @@ class TripService : Service(), LocationListener {
         trip = t
         seg = intent.getIntExtra("seg", 0).coerceIn(0, t.segments.size - 1)
         routeId = t.routeId
-        nextIdx = t.segments[seg].first + 1
+        // 1구간은 출발지(1번)부터: 1번에 도착→"정차 중 1."→떠날 때 출발시간 전이면 깜빡임·음성
+        nextIdx = if (seg == 0) 0 else t.segments[seg].first + 1
         atIdx = -1
         legEnd = t.segments[seg].last
         running = true
@@ -218,8 +219,8 @@ class TripService : Service(), LocationListener {
             // 빨간 깜빡임은 빨리: 정류장에 가장 가까웠던 곳에서 40m 넘게 멀어지고(정류장에서 50m 이상) 시속 7km 넘게 움직이면, 출발시간 전일 때 (소리 없음)
             // 다가가는 중에는 거리가 줄기만 하므로 뜨지 않음
             val moving = loc.hasSpeed() && loc.speed > 2f
-            if (flashedFor != atIdx && moving && d > 50 && d > atMin + 40 && isBeforeSchedule(s.time)) {
-                flashedFor = atIdx; flashEarly(s.time)
+            if (flashedFor != atIdx && moving && d > 50 && d > atMin + 40 && isBeforeSchedule(timeOf(t, atIdx))) {
+                flashedFor = atIdx; flashEarly(timeOf(t, atIdx))
             }
             // 출발 판단: 정류장에서 (도착 반경 + 30m) 벗어남, 또는 바로 다음 정류장이 붙어 있어 그쪽 반경에 들어감
             val n = atIdx + 1
@@ -227,7 +228,7 @@ class TripService : Service(), LocationListener {
                 distM(loc.latitude, loc.longitude, t.stops[n].lat, t.stops[n].lng).let { it <= (if (n == legEnd) LEG_END_M else ARRIVE_M) && it < d }
             if (d > atRadius + 30 || nearNext) {
                 // 정류장 지역에 들어왔다가 벗어날 때 출발시간 전이면 빨간 깜빡임 (소리 없음). 앞차 때문에 서 있었는지는 따지지 않음
-                if (flashedFor != atIdx && isBeforeSchedule(s.time)) { flashedFor = atIdx; flashEarly(s.time) }
+                if (flashedFor != atIdx && isBeforeSchedule(timeOf(t, atIdx))) { flashedFor = atIdx; flashEarly(timeOf(t, atIdx)) }
                 nextIdx = atIdx + 1; atIdx = -1
                 if (!nearNext) { update(loc); return }
             } else { update(loc); return }
@@ -346,8 +347,9 @@ class TripService : Service(), LocationListener {
         val dist = if (!stopped && loc != null && !s.lat.isNaN()) distM(loc.latitude, loc.longitude, s.lat, s.lng) else -1.0
         val d = when { dist < 0 -> ""; dist >= 1000 -> " · %.1fkm".format(dist / 1000); else -> " · ${dist.toInt()}m" }
         line1?.text = "${if (stopped) "정차 중" else "다음"} ${i + 1}. ${s.name}"
-        timeTv?.text = if (s.time.isNotBlank()) "출발 ${s.time}" else ""
-        timeTv?.visibility = if (s.time.isNotBlank()) View.VISIBLE else View.GONE
+        val tm = timeOf(t, i)
+        timeTv?.text = if (tm.isNotBlank()) "출발 $tm" else ""
+        timeTv?.visibility = if (tm.isNotBlank()) View.VISIBLE else View.GONE
         val lost = gpsAt == 0L || System.currentTimeMillis() - gpsAt > 30_000
         val left = when {
             stopped -> "정차 중"
@@ -357,8 +359,11 @@ class TripService : Service(), LocationListener {
         }
         line2?.text = "$left · 남은 ${t.stops.size - i}곳"
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-            .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} ${s.time}"))
+            .notify(1, notification("${if (stopped) "정차 중" else "다음"} ${s.name} $tm"))
     }
+
+    /** 정류장 출발시간 (비어 있으면 퇴근 노선처럼 이름만, 깜빡임 없음) */
+    private fun timeOf(t: Trip, i: Int): String = t.stops[i].time
 
     // ===== 내비 위 작은 창 =====
     private fun overlayType() = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
