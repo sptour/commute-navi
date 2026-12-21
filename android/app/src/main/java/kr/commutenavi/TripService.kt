@@ -157,7 +157,17 @@ class TripService : Service(), LocationListener {
         update(null)
         ui.removeCallbacks(tick); ui.postDelayed(tick, 10_000)
         // 기사가 직접 노선을 눌러 시작했으므로 1구간은 빨간 안내·깜빡이 없이 카카오맵만 엶
-        if (seg == 0) { cancelPendingGuide(); hideGuide(); openRoute(seg) }
+        if (seg == 0) {
+            cancelPendingGuide(); hideGuide()
+            // 출발지(1번) 밖(차고지, 인근 대기)에서 시작하면 한 칸 밀기: 지금 위치 출발 → 1~5번 경유 → 6번 도착.
+            // 다음 구간부터는 6번 출발로 7개씩 (구간 끝 legEnd 기준으로 이어지므로 자동으로 한 칸씩 당겨짐)
+            val here = lastKnown()
+            val s0 = t.stops[0]
+            if (here != null && !s0.lat.isNaN() && distM(here.latitude, here.longitude, s0.lat, s0.lng) > ARRIVE_M) {
+                legEnd = minOf(t.maxVia, t.stops.size - 1)
+                openUri(t.kakaoMapUri(here.latitude, here.longitude, 0, legEnd))
+            } else openRoute(seg)
+        }
         else openThenGuide(t.kakaoMapUri(seg), "${t.name}\n${seg + 1}구간 안내")
         return START_STICKY
     }
@@ -301,6 +311,14 @@ class TripService : Service(), LocationListener {
             }
             ui.postDelayed({ try { wm.removeView(frame) } catch (_: Exception) {} }, 4000)
         }
+    }
+
+    /** 최근 10분 안의 마지막 위치 (운행 시작 직후라 새 위치가 아직 없을 때) */
+    private fun lastKnown(): Location? {
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        val ls = try { listOfNotNull(lm.getLastKnownLocation(LocationManager.GPS_PROVIDER), lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)) }
+            catch (e: SecurityException) { emptyList() }
+        return ls.filter { System.currentTimeMillis() - it.time < 10 * 60_000 }.maxByOrNull { it.time }
     }
 
     private fun openRoute(s: Int) { trip?.let { openUri(it.kakaoMapUri(s)) } }
