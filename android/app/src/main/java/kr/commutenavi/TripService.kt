@@ -41,6 +41,8 @@ class TripService : Service(), LocationListener {
         const val LEG_END_M = 300.0     // 구간 끝 정류장은 넓게 (위치가 조금 어긋나도 다음 구간을 놓치지 않게)
         const val CH = "trip"
         const val OPEN_DELAY_MS = 800L          // 구간 도착 후 카카오맵을 다시 열 때까지
+        const val END_CONFIRM_MS = 6000L        // "종료할까요?"에 답이 없으면 원래 작은 창으로 돌아감
+        const val END_GUARD_MS = 700L           // 종료하기를 연달아 두 번 눌러 바로 종료되는 것 방지
         const val GUIDE_AFTER_OPEN_MS = 4500L   // 카카오맵 로딩 화면이 지나 길찾기 화면이 나온 뒤 안내를 띄움
         @Volatile var running = false
         @Volatile var routeId = ""
@@ -64,6 +66,11 @@ class TripService : Service(), LocationListener {
     private var line1: TextView? = null
     private var line2: TextView? = null
     private var timeTv: TextView? = null
+    private var actions: View? = null        // 작은 창 평소 버튼 (다시 안내, 종료하기)
+    private var endAsk: View? = null         // 종료하기를 누르면 버튼 자리에 나오는 확인
+    private var endAskedAt = 0L
+    private val endAskTimeout = Runnable { hideEndAsk() }
+    private val autoFinish = Runnable { finish() }   // 종점 도착 후 자동 종료
     private var atRadius = ARRIVE_M          // 지금 정차 중인 정류장의 도착 반경
     private var banner: TextView? = null
     private var guide: View? = null          // 빨간 "안내 시작을 눌러 주세요" 안내 (출발하거나 누르면 닫힘)
@@ -148,6 +155,8 @@ class TripService : Service(), LocationListener {
         atIdx = -1
         legEnd = t.segments[seg].last
         running = true
+        ui.removeCallbacks(autoFinish)   // 앞 운행의 종점 자동 종료가 새 운행을 끄지 않게
+        hideEndAsk()
 
         val n = notification("운행 시작: ${t.name}")
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -259,7 +268,7 @@ class TripService : Service(), LocationListener {
         atIdx = reached; atRadius = radius; atMin = Double.MAX_VALUE; slowMs = 0L; dwelled = false
         if (reached == t.stops.size - 1) {
             showBanner("🏁 종점 도착: ${t.stops[reached].name}\n운행을 종료합니다")
-            ui.postDelayed({ finish() }, 8000)
+            ui.postDelayed(autoFinish, 8000)
             return true
         }
         if (reached == legEnd) {
@@ -405,8 +414,23 @@ class TripService : Service(), LocationListener {
             background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = 10 * dp }
             setOnClickListener { rerouteHere() }
         }
+        val end = TextView(this).apply {
+            text = "■ 종료하기"; setTextColor(0xFFDBEAFE.toInt()); textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+            background = GradientDrawable().apply { setColor(0x00000000); cornerRadius = 10 * dp; setStroke((1 * dp).toInt(), 0xFF93C5FD.toInt()) }
+            setOnClickListener { showEndAsk() }
+        }
+        fun fullWidth(top: Int) = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = (top * dp).toInt() }
+        val normal = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(again, fullWidth(6)); addView(end, fullWidth(8))
+        }
+        val ask = endAskView(dp)
+        actions = normal; endAsk = ask
         box.addView(line1); box.addView(timeTv); box.addView(line2)
-        box.addView(again, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = (6 * dp).toInt() })
+        box.addView(normal, fullWidth(0)); box.addView(ask, fullWidth(6))
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
@@ -428,6 +452,48 @@ class TripService : Service(), LocationListener {
         }
         wm.addView(box, lp)
         bubble = box
+    }
+
+    /** 작은 창 안의 종료 확인: "운행을 종료할까요?" [계속 운행] [종료] */
+    private fun endAskView(dp: Float): View {
+        fun button(label: String, fg: Int, bg: Int, onClick: () -> Unit) = TextView(this).apply {
+            text = label; setTextColor(fg); textSize = 16f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; maxLines = 1
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            background = GradientDrawable().apply { setColor(bg); cornerRadius = 10 * dp }
+            setOnClickListener { onClick() }
+        }
+        fun half(left: Int) = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { leftMargin = (left * dp).toInt() }
+        val row = LinearLayout(this).apply {
+            addView(button("계속 운행", 0xFF1D4ED8.toInt(), Color.WHITE) { hideEndAsk() }, half(0))
+            addView(button("종료", Color.WHITE, 0xFFDC2626.toInt()) { confirmEnd() }, half(10))
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; visibility = View.GONE
+            addView(TextView(this@TripService).apply {
+                text = "운행을 종료할까요?"; setTextColor(0xFFFDE047.toInt()); textSize = 18f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER; setPadding(0, 0, 0, (8 * dp).toInt())
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun showEndAsk() {
+        endAskedAt = SystemClock.elapsedRealtime()
+        actions?.visibility = View.GONE; endAsk?.visibility = View.VISIBLE
+        ui.removeCallbacks(endAskTimeout); ui.postDelayed(endAskTimeout, END_CONFIRM_MS)
+    }
+
+    private fun hideEndAsk() {
+        ui.removeCallbacks(endAskTimeout)
+        endAsk?.visibility = View.GONE; actions?.visibility = View.VISIBLE
+    }
+
+    private fun confirmEnd() {
+        if (SystemClock.elapsedRealtime() - endAskedAt < END_GUARD_MS) return
+        finish()
+        // 카카오맵 길안내는 다른 앱이라 여기서 끌 수 없음
+        Toast.makeText(this, "운행을 종료했습니다.\n카카오맵 안내는 카카오맵에서 꺼 주세요.", Toast.LENGTH_LONG).show()
     }
 
     private fun showBanner(text: String) {
@@ -520,13 +586,13 @@ class TripService : Service(), LocationListener {
 
     private fun finish() {
         running = false
-        ui.removeCallbacks(tick)
+        ui.removeCallbacks(tick); ui.removeCallbacks(autoFinish); ui.removeCallbacks(endAskTimeout)
         cancelPendingGuide()
         hideGuideViews(); guideOpen = false
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         banner?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-        bubble = null; banner = null
+        bubble = null; banner = null; actions = null; endAsk = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
