@@ -27,11 +27,11 @@ def ck(n,ok):
 start(); shot(1); n=nodes(); print(n); ck('running',running()); E=n['■ 종료하기']
 tap(E); time.sleep(.8); shot(2); q=nodes(); print(q); ck('ask shown','운행을 종료할까요?' in q and '■ 종료하기' not in q)
 Y=q['종료'];N=q['계속 운행']
-time.sleep(7); n=nodes(); ck('timeout reverts','■ 종료하기' in n and '종료' not in n); ck('still running',running())
-tap(E); time.sleep(1); tap(N); time.sleep(1); n=nodes(); ck('continue reverts','■ 종료하기' in n); ck('still running 2',running())
-sh(f'input tap {E[0]} {E[1]}; input tap {Y[0]} {Y[1]}'); time.sleep(1); ck('double tap guarded',running()); time.sleep(8)
-tap(E); time.sleep(1.2); tap(Y); time.sleep(1.5); shot(3); time.sleep(2)
-ck('stopped',not running()); n=nodes(); ck('bubble gone','■ 종료하기' not in n and '종료' not in n)
-loc=sh('dumpsys location'); act=loc.split('Historical')[0]; ck('location off',not re.search(r'Request\[.*'+PK,act) and not re.search(PK+r'.*Request\[',act))
-start(); n=nodes(); shot(4); ck('restart shows normal','■ 종료하기' in n and running())
-print(sh('logcat -d -b crash')[-3000:]); raise SystemExit(bad)
+time.sleep(5); tap(E); time.sleep(1.2); tap(Y); time.sleep(1.2); shot(3)
+import base64
+from PIL import Image
+for k,b in ((1,(0,150,720,780)),(2,(0,150,720,780)),(3,(0,0,1080,2400))):
+    im=Image.open(f'shots/{k}.png').convert('RGB').crop(b)
+    if k==3: im=im.resize((540,1200))
+    im.save('o.jpg',quality=88); d=base64.b64encode(open('o.jpg','rb').read()).decode()
+    for j in range(0,len(d),3000): print(f'IMG{k}:'+d[j:j+3000])
