@@ -26,13 +26,13 @@
   .step p:last-child { margin-bottom:0; }
   .btn { display:block; width:100%; border:0; border-radius:12px; padding:18px 12px; font:inherit; font-size:22px; font-weight:800; text-align:center; text-decoration:none; background:var(--acc); color:#fff; cursor:pointer; }
   .btn:active { background:#1d4ed8; }
+  details p { margin:0 0 16px; }
   .btn.sub { background:#fff; color:var(--fg); border:2px solid #94a3b8; font-size:19px; padding:14px 12px; }
   details { background:#fff; border:1px solid var(--line); border-radius:14px; padding:0 16px; margin-bottom:12px; font-size:18px; }
   summary { padding:16px 0; font-size:19px; font-weight:800; cursor:pointer; }
   details ol { margin:0 0 14px; padding-left:24px; }
   details li { margin-bottom:6px; }
   details .btn { margin-bottom:16px; }
-  #msg { font-size:18px; font-weight:700; margin:-4px 0 14px; overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
@@ -46,38 +46,24 @@
 
   <div id="android">
     <div class="step">
-      <h2>1. 참여하기</h2>
-      <p>버튼을 누르고, 나오는 화면에서 초대를 수락하세요. 처음 한 번만 합니다.</p>
-      <a class="btn" id="join">참여하기</a>
-    </div>
-    <div class="step">
-      <h2>2. 앱 설치</h2>
-      <p>이 화면으로 돌아와 버튼을 누르고, 플레이스토어에서 설치를 누르세요.</p>
+      <h2>1. 앱 설치</h2>
+      <p>버튼을 누르고, 플레이스토어에서 설치를 누르세요.</p>
       <a class="btn" id="store">앱 설치</a>
     </div>
     <div class="step">
-      <h2>3. 로그인</h2>
+      <h2>2. 로그인</h2>
       <p>앱을 열고 사무실에서 받은 아이디와 비밀번호를 넣으세요.</p>
     </div>
 
     <details>
-      <summary>구글 로그인 화면이 나와요</summary>
+      <summary>설치가 안 돼요</summary>
       <ol>
-        <li>아래 버튼으로 주소를 복사하세요.</li>
-        <li>크롬 앱을 여세요.</li>
-        <li>맨 위 주소창을 길게 눌러 붙여넣고 이동하세요.</li>
-      </ol>
-      <button class="btn sub" id="copy">참여 주소 복사</button>
-      <div id="msg" role="status"></div>
-      <p>크롬에서도 나오면 사무실에 알려 준 Gmail로 한 번 로그인하세요.</p>
-    </details>
-    <details>
-      <summary>앱을 찾을 수 없다고 나와요</summary>
-      <ol>
-        <li>1번 참여하기를 먼저 했는지 확인하세요.</li>
         <li>플레이스토어 오른쪽 위 동그란 프로필을 눌러, 사무실에 알려 준 Gmail인지 확인하세요.</li>
-        <li>Gmail이 맞는데도 안 되면 사무실로 연락하세요.</li>
+        <li>Gmail이 맞으면 아래 참여하기를 누르고, 나오는 화면에서 초대를 수락하세요. 로그인 화면이 나오면 같은 Gmail로 로그인하세요.</li>
+        <li>이 화면으로 돌아와 앱 설치를 다시 누르세요.</li>
       </ol>
+      <a class="btn sub" id="join">참여하기</a>
+      <p>그래도 안 되면 사무실로 연락하세요.</p>
     </details>
   </div>
 </main>
@@ -103,16 +89,6 @@ const storeUrl = "https://play.google.com/store/apps/details?id=" + APP_ID;
 $("store").href = isAndroid ? viaApp(storeUrl, "com.android.vending") : storeUrl;
 
 $("join").href = isAndroid && !isChrome ? viaApp(JOIN_URL, "com.android.chrome") : JOIN_URL;
-
-$("copy").onclick = async () => {
-  try {
-    await navigator.clipboard.writeText(JOIN_URL);
-    $("msg").textContent = "복사했습니다. 크롬을 열어 붙여넣으세요.";
-  } catch {
-    // 복사가 막힌 브라우저: 길게 눌러 직접 복사할 수 있게 주소를 보여 준다
-    $("msg").textContent = "아래 주소를 길게 눌러 복사하세요. " + JOIN_URL;
-  }
-};
 </script>
 </body>
 </html>
