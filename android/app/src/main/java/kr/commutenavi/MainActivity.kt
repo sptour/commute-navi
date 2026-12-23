@@ -118,10 +118,14 @@ class MainActivity : AppCompatActivity() {
             startService(Intent(this@MainActivity, TripService::class.java).setAction(TripService.ACTION_STOP))
         }
 
-        /** {"running":true,"routeId":"..","seg":1} */
+        /** {"running":true,"routeId":"..","seg":1,"endedRoute":"..","endedAt":0} (ended = 마지막으로 종료한 운행) */
         @JavascriptInterface fun status(): String = JSONObject()
             .put("running", TripService.running)
             .put("routeId", TripService.routeId)
-            .put("seg", TripService.seg).toString()
+            .put("seg", TripService.seg)
+            .put("endedRoute", prefs().getString("endedRoute", ""))
+            .put("endedAt", prefs().getLong("endedAt", 0L)).toString()
+
+        private fun prefs() = getSharedPreferences(TripService.PREFS, MODE_PRIVATE)
     }
 }

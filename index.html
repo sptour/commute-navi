@@ -139,7 +139,8 @@ function openRoute(id) {
   ROUTE = ROUTES.find(r => r.id === id && !r.retired);
   if (!ROUTE) { location.hash = ""; return; }
   segs = splitSegments(ROUTE.stops, APP.MAX_VIA);
-  stateKey = "seg:" + ROUTE.id + ":" + new Date().toLocaleDateString("ko-KR"); // 날짜가 바뀌면 1구간부터
+  stateKey = segKey(ROUTE.id);
+  applyEnded();
   cur = Math.min(Number(localStorage.getItem(stateKey) || 0), segs.length - 1);
   $("hdr").innerHTML = `<div class="route-name">${SHARE ? "" : `<a href="#">←</a>`}<span>${esc(ROUTE.name)}</span><button class="small" id="reset">처음부터</button></div>
     <div class="dep"><span class="dep-time">출발 ${esc(ROUTE.departure)}</span><span class="dep-left" id="depLeft"></span></div>`;
@@ -151,6 +152,16 @@ function openRoute(id) {
   render(); tick();
   if (window.kakao && kakao.maps && kakao.maps.services) geocodeStops(ROUTE.stops, render);
   checkArrival();
+}
+function segKey(id) { return "seg:" + id + ":" + new Date().toLocaleDateString("ko-KR"); } // 날짜가 바뀌면 1구간부터
+// 앱에서 운행을 종료했으면(작은 창·알림·종점 도착) 그 노선은 1구간부터. 종료 한 번에 한 번만 되돌림
+function applyEnded() {
+  if (!IN_APP) return;
+  const st = JSON.parse(NaviApp.status());
+  if (!st.endedAt || String(st.endedAt) === localStorage.getItem("endedSeen")) return;
+  localStorage.setItem("endedSeen", st.endedAt);
+  localStorage.removeItem(segKey(st.endedRoute));
+  if (ROUTE && ROUTE.id === st.endedRoute && cur !== 0) { cur = 0; render(); }
 }
 function setCur(n) { cur = n; localStorage.setItem(stateKey, cur); render(); scrollTo(0, 0); }
 
@@ -170,7 +181,7 @@ function render() {
       const go = document.createElement("button"); go.className = "go"; go.textContent = "▶ 내비 안내 시작";
       go.onclick = () => launch(seg); el.appendChild(go);
       if (IN_APP) { const sp = document.createElement("button"); sp.className = "next"; sp.textContent = "■ 운행 종료";
-        sp.onclick = () => { if (confirm("운행을 종료할까요?")) NaviApp.stopTrip(); }; el.appendChild(sp); }
+        sp.onclick = () => { if (confirm("운행을 종료할까요?")) { NaviApp.stopTrip(); setCur(0); setTimeout(applyEnded, 500); } }; el.appendChild(sp); }
       if (n < segs.length - 1) {
         const nx = document.createElement("button"); nx.className = "next"; nx.textContent = "이 구간 도착 → 다음 구간";
         nx.onclick = () => setCur(cur + 1); el.appendChild(nx);
@@ -183,7 +194,9 @@ function render() {
 const IN_APP = !!(window.NaviApp && NaviApp.isApp && NaviApp.isApp());
 // 앱으로 돌아오면 앱이 진행한 구간을 화면에 반영
 window.onAppResume = () => {
-  if (!IN_APP || !ROUTE) return;
+  if (!IN_APP) return;
+  applyEnded();
+  if (!ROUTE) return;
   const st = JSON.parse(NaviApp.status());
   if (st.running && st.routeId === ROUTE.id && Math.min(st.seg, segs.length - 1) !== cur) setCur(Math.min(st.seg, segs.length - 1));
 };
