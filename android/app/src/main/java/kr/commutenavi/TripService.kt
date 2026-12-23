@@ -44,6 +44,9 @@ class TripService : Service(), LocationListener {
         const val END_CONFIRM_MS = 6000L        // "종료할까요?"에 답이 없으면 원래 작은 창으로 돌아감
         const val END_GUARD_MS = 700L           // 종료하기를 연달아 두 번 눌러 바로 종료되는 것 방지
         const val GUIDE_AFTER_OPEN_MS = 4500L   // 카카오맵 로딩 화면이 지나 길찾기 화면이 나온 뒤 안내를 띄움
+        const val START_FIX_MS = 8000L          // 운행 시작 때 위치를 기다리는 최대 시간 (못 잡으면 1번 출발로 그냥 엶)
+        const val START_FIX_ACC_M = 100f        // 이보다 정확한 위치면 더 기다리지 않음
+        const val PREFS = "trip"                // 마지막으로 종료한 운행 (화면을 1구간으로 되돌리는 데 씀)
         @Volatile var running = false
         @Volatile var routeId = ""
         @Volatile var seg = 0
@@ -70,7 +73,7 @@ class TripService : Service(), LocationListener {
     private var endAsk: View? = null         // 종료하기를 누르면 버튼 자리에 나오는 확인
     private var endAskedAt = 0L
     private val endAskTimeout = Runnable { hideEndAsk() }
-    private val autoFinish = Runnable { finish() }   // 종점 도착 후 자동 종료
+    private val autoFinish = Runnable { endTrip() }   // 종점 도착 후 자동 종료
     private var atRadius = ARRIVE_M          // 지금 정차 중인 정류장의 도착 반경
     private var banner: TextView? = null
     private var guide: View? = null          // 빨간 "안내 시작을 눌러 주세요" 안내 (출발하거나 누르면 닫힘)
@@ -79,6 +82,8 @@ class TripService : Service(), LocationListener {
     private var guideOpen = false
     private var hintAnim: android.animation.ObjectAnimator? = null
     private var pendingGuide: Runnable? = null   // 카카오맵이 뜬 뒤에 띄울 안내
+    private var pendingStart: Runnable? = null   // 운행 시작: 위치를 기다리는 중 (시간이 다 되면 그냥 카카오맵을 엶)
+    private var startFix: Location? = null       // 기다리는 동안 받은 가장 정확한 위치
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var focusReq: AudioFocusRequest? = null
@@ -141,7 +146,7 @@ class TripService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { finish(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) { endTrip(); return START_NOT_STICKY }
         val json = intent?.getStringExtra("route") ?: return START_NOT_STICKY
         val t = try { Trip(json) } catch (e: Exception) {
             Toast.makeText(this, "노선 정보를 읽지 못했습니다.", Toast.LENGTH_LONG).show(); return START_NOT_STICKY
@@ -167,15 +172,12 @@ class TripService : Service(), LocationListener {
         ui.removeCallbacks(tick); ui.postDelayed(tick, 10_000)
         // 기사가 직접 노선을 눌러 시작했으므로 1구간은 빨간 안내·깜빡이 없이 카카오맵만 엶
         if (seg == 0) {
-            cancelPendingGuide(); hideGuide()
+            cancelPendingGuide(); cancelPendingStart(); hideGuide()
             // 출발지(1번) 밖(차고지, 인근 대기)에서 시작하면 한 칸 밀기: 지금 위치 출발 → 1~5번 경유 → 6번 도착.
             // 다음 구간부터는 6번 출발로 7개씩 (구간 끝 legEnd 기준으로 이어지므로 자동으로 한 칸씩 당겨짐)
+            // 새로 설치한 폰처럼 최근 위치가 없으면 잠깐 기다렸다가 엶
             val here = lastKnown()
-            val s0 = t.stops[0]
-            if (here != null && !s0.lat.isNaN() && distM(here.latitude, here.longitude, s0.lat, s0.lng) > ARRIVE_M) {
-                legEnd = minOf(t.maxVia, t.stops.size - 1)
-                openUri(t.kakaoMapUri(here.latitude, here.longitude, 0, legEnd))
-            } else openRoute(seg)
+            if (here != null || !locationOn()) openFirstLeg(t, here) else waitForStartFix(t)
         }
         else openThenGuide(t.kakaoMapUri(seg), "${t.name}\n${seg + 1}구간 안내")
         return START_STICKY
@@ -204,6 +206,7 @@ class TripService : Service(), LocationListener {
 
     override fun onLocationChanged(loc: Location) {
         val t = trip ?: return
+        onStartFix(t, loc)
         // 부정확한 위치(통신망 위치, 오차 50m 넘음)는 정류장 판단에 쓰지 않음: 위치가 튀어서 잘못 깜빡이던 문제
         val isGps = loc.provider == LocationManager.GPS_PROVIDER
         if (isGps) { gpsAt = System.currentTimeMillis(); gpsAcc = if (loc.hasAccuracy()) loc.accuracy else -1f }
@@ -330,6 +333,37 @@ class TripService : Service(), LocationListener {
         return ls.filter { System.currentTimeMillis() - it.time < 10 * 60_000 }.maxByOrNull { it.time }
     }
 
+    private fun locationOn(): Boolean {
+        val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .any { try { lm.isProviderEnabled(it) } catch (e: Exception) { false } }
+    }
+
+    /** 1구간 카카오맵 열기. 위치를 모르면(null) 1번 출발로 엶 */
+    private fun openFirstLeg(t: Trip, here: Location?) {
+        val s0 = t.stops[0]
+        if (here != null && !s0.lat.isNaN() && distM(here.latitude, here.longitude, s0.lat, s0.lng) > ARRIVE_M) {
+            legEnd = minOf(t.maxVia, t.stops.size - 1)
+            openUri(t.kakaoMapUri(here.latitude, here.longitude, 0, legEnd))
+        } else openRoute(0)
+    }
+
+    private fun waitForStartFix(t: Trip) {
+        Toast.makeText(this, "지금 위치를 찾고 있습니다. 잠시만 기다려 주세요.", Toast.LENGTH_LONG).show()
+        val r = Runnable { val best = startFix; cancelPendingStart(); if (running) openFirstLeg(t, best) }
+        pendingStart = r
+        ui.postDelayed(r, START_FIX_MS)
+    }
+
+    /** 시작 위치를 기다리는 중에 들어온 위치: 충분히 정확하면 바로 열고, 아니면 가장 나은 것을 기억 */
+    private fun onStartFix(t: Trip, loc: Location) {
+        if (pendingStart == null) return
+        if (!loc.hasAccuracy() || loc.accuracy <= START_FIX_ACC_M) { cancelPendingStart(); openFirstLeg(t, loc); return }
+        if (startFix.let { it == null || loc.accuracy < it.accuracy }) startFix = loc
+    }
+
+    private fun cancelPendingStart() { pendingStart?.let { ui.removeCallbacks(it) }; pendingStart = null; startFix = null }
+
     private fun openRoute(s: Int) { trip?.let { openUri(it.kakaoMapUri(s)) } }
 
     /** 여기서 다시 안내: 지나간 정류장은 빼고 지금 위치에서 남은 정류장으로 카카오맵을 다시 염 */
@@ -348,7 +382,7 @@ class TripService : Service(), LocationListener {
 
     /** 카카오맵을 먼저 다시 열고, 첫 화면(로딩)이 지나 길찾기 화면이 나온 뒤에 빨간 안내·깜빡이를 띄움 */
     private fun openThenGuide(uri: android.net.Uri, title: String) {
-        cancelPendingGuide(); hideGuide()
+        cancelPendingGuide(); cancelPendingStart(); hideGuide()
         ui.postDelayed({ if (running) openUri(uri) }, OPEN_DELAY_MS)
         val r = Runnable { pendingGuide = null; if (running) showGuide(title) }
         pendingGuide = r
@@ -584,10 +618,17 @@ class TripService : Service(), LocationListener {
 
     private fun hideGuide() { ui.post { guideOpen = false; guideAnchor = null; hideGuideViews() } }
 
+    /** 기사가 종료했거나 종점에 도착해 운행이 끝남. 폰이 앱을 강제로 닫은 경우는 남기지 않아 하던 구간부터 이어 갈 수 있음 */
+    private fun endTrip() {
+        if (running) getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString("endedRoute", routeId).putLong("endedAt", System.currentTimeMillis()).apply()
+        finish()
+    }
+
     private fun finish() {
         running = false
         ui.removeCallbacks(tick); ui.removeCallbacks(autoFinish); ui.removeCallbacks(endAskTimeout)
-        cancelPendingGuide()
+        cancelPendingGuide(); cancelPendingStart()
         hideGuideViews(); guideOpen = false
         (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         bubble?.let { try { wm.removeView(it) } catch (_: Exception) {} }
