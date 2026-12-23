@@ -23,11 +23,11 @@
   .step { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
   .step h2 { font-size:22px; margin:0 0 4px; }
   .step p { font-size:18px; margin:0 0 12px; color:var(--mute); }
+  .step p b { color:var(--fg); }
   .step p:last-child { margin-bottom:0; }
   .btn { display:block; width:100%; border:0; border-radius:12px; padding:18px 12px; font:inherit; font-size:22px; font-weight:800; text-align:center; text-decoration:none; background:var(--acc); color:#fff; cursor:pointer; }
   .btn:active { background:#1d4ed8; }
   details p { margin:0 0 16px; }
-  .btn.sub { background:#fff; color:var(--fg); border:2px solid #94a3b8; font-size:19px; padding:14px 12px; }
   details { background:#fff; border:1px solid var(--line); border-radius:14px; padding:0 16px; margin-bottom:12px; font-size:18px; }
   summary { padding:16px 0; font-size:19px; font-weight:800; cursor:pointer; }
   details ol { margin:0 0 14px; padding-left:24px; }
@@ -46,24 +46,32 @@
 
   <div id="android">
     <div class="step">
-      <h2>1. 앱 설치</h2>
-      <p>버튼을 누르고, 플레이스토어에서 설치를 누르세요.</p>
+      <h2>1. 참여하기</h2>
+      <p>버튼을 누르고, 나오는 화면에서 초대를 수락하세요.</p>
+      <p><b>로그인 화면이 나오면</b> 플레이스토어와 같은 Gmail로 로그인하세요.</p>
+      <a class="btn" id="join">참여하기</a>
+    </div>
+    <div class="step">
+      <h2>2. 앱 설치</h2>
+      <p>참여한 뒤 이 화면으로 돌아와 누르세요. 먼저 설치하면 예전 버전이 깔립니다.</p>
       <a class="btn" id="store">앱 설치</a>
     </div>
     <div class="step">
-      <h2>2. 로그인</h2>
+      <h2>3. 로그인</h2>
       <p>앱을 열고 사무실에서 받은 아이디와 비밀번호를 넣으세요.</p>
     </div>
 
     <details>
-      <summary>설치가 안 돼요</summary>
+      <summary>내 Gmail을 모르겠어요</summary>
+      <p>플레이스토어를 열고 오른쪽 위 동그란 프로필을 누르면 Gmail이 나옵니다. 사무실에 알려 준 Gmail과 같아야 합니다.</p>
+    </details>
+    <details>
+      <summary>예전 버전이 이미 깔렸어요</summary>
       <ol>
-        <li>플레이스토어 오른쪽 위 동그란 프로필을 눌러, 사무실에 알려 준 Gmail인지 확인하세요.</li>
-        <li>Gmail이 맞으면 아래 참여하기를 누르고, 나오는 화면에서 초대를 수락하세요. 로그인 화면이 나오면 같은 Gmail로 로그인하세요.</li>
-        <li>이 화면으로 돌아와 앱 설치를 다시 누르세요.</li>
+        <li>위의 참여하기를 눌러 초대를 수락하세요.</li>
+        <li>앱 설치를 누르고, 플레이스토어에서 업데이트를 누르세요.</li>
+        <li>업데이트가 안 보이면 앱을 지우고 다시 설치하세요.</li>
       </ol>
-      <a class="btn sub" id="join">참여하기</a>
-      <p>그래도 안 되면 사무실로 연락하세요.</p>
     </details>
   </div>
 </main>
